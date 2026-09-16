@@ -4,3 +4,9 @@ spring:
 
   profiles:
     default: local
+
+security:
+  refresh-token:
+    days: 30
+    cookie-name: shopco_refresh
+    cookie-secure: false
