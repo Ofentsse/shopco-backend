@@ -13,92 +13,135 @@ import java.util.Map;
 @RestControllerAdvice
 public class ApiExceptionHandler {
 
-    @ExceptionHandler(EmailAlreadyRegisteredException.class)
-    ProblemDetail handleDuplicateEmail(
-            EmailAlreadyRegisteredException exception
-    ) {
+        @ExceptionHandler(EmailAlreadyRegisteredException.class)
+        ProblemDetail handleDuplicateEmail(
+                        EmailAlreadyRegisteredException exception) {
+                ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.CONFLICT);
 
-        ProblemDetail problem =
-                ProblemDetail.forStatus(HttpStatus.CONFLICT);
+                problem.setTitle("Email already registered");
+                problem.setDetail(exception.getMessage());
 
-        problem.setTitle("Email already registered");
-        problem.setDetail(exception.getMessage());
+                return problem;
+        }
 
-        return problem;
-    }
+        @ExceptionHandler(MethodArgumentNotValidException.class)
+        ProblemDetail handleValidation(
+                        MethodArgumentNotValidException exception) {
+                ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST);
 
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    ProblemDetail handleValidation(
-            MethodArgumentNotValidException exception
-    ) {
+                problem.setTitle("Validation failed");
+                problem.setDetail(
+                                "One or more request fields are invalid.");
 
-        ProblemDetail problem =
-                ProblemDetail.forStatus(HttpStatus.BAD_REQUEST);
+                Map<String, String> errors = new LinkedHashMap<>();
 
-        problem.setTitle("Validation failed");
-        problem.setDetail(
-                "One or more request fields are invalid."
-        );
+                exception
+                                .getBindingResult()
+                                .getFieldErrors()
+                                .forEach(error -> errors.put(
+                                                error.getField(),
+                                                error.getDefaultMessage()));
 
-        Map<String, String> errors =
-                new LinkedHashMap<>();
+                problem.setProperty("errors", errors);
 
-        exception.getBindingResult()
-                .getFieldErrors()
-                .forEach(error ->
-                        errors.put(
-                                error.getField(),
-                                error.getDefaultMessage()
-                        )
-                );
+                return problem;
+        }
 
-        problem.setProperty(
-                "errors",
-                errors
-        );
+        @ExceptionHandler(AuthenticationException.class)
+        ProblemDetail handleAuthenticationException(
+                        AuthenticationException exception) {
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.UNAUTHORIZED);
 
-        return problem;
-    }
+                problem.setTitle("Authentication failed");
+                problem.setDetail(
+                                "Invalid email or password.");
 
-    @ExceptionHandler(AuthenticationException.class)
-    ProblemDetail handleAuthenticationException(
-            AuthenticationException exception
-    ) {
+                return problem;
+        }
 
-        ProblemDetail problem =
-                ProblemDetail.forStatus(
-                        HttpStatus.UNAUTHORIZED
-                );
+        @ExceptionHandler(InvalidRefreshTokenException.class)
+        ProblemDetail handleInvalidRefreshToken(
+                        InvalidRefreshTokenException exception) {
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.UNAUTHORIZED);
 
-        problem.setTitle(
-                "Authentication failed"
-        );
+                problem.setTitle("Invalid session");
+                problem.setDetail(
+                                "The session is invalid or has expired.");
 
-        problem.setDetail(
-                "Invalid email or password."
-        );
+                return problem;
+        }
 
-        return problem;
-    }
+        @ExceptionHandler(ProductSlugAlreadyExistsException.class)
+        ProblemDetail handleDuplicateProductSlug(
+                        ProductSlugAlreadyExistsException exception) {
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.CONFLICT);
 
-    @ExceptionHandler(InvalidRefreshTokenException.class)
-    ProblemDetail handleInvalidRefreshToken(
-            InvalidRefreshTokenException exception
-    ) {
+                problem.setTitle("Product already exists");
+                problem.setDetail(exception.getMessage());
 
-        ProblemDetail problem =
-                ProblemDetail.forStatus(
-                        HttpStatus.UNAUTHORIZED
-                );
+                return problem;
+        }
 
-        problem.setTitle(
-                "Invalid session"
-        );
+        @ExceptionHandler(ProductSkuAlreadyExistsException.class)
+        ProblemDetail handleDuplicateSku(
+                        ProductSkuAlreadyExistsException exception) {
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.CONFLICT);
 
-        problem.setDetail(
-                "The session is invalid or has expired."
-        );
+                problem.setTitle("SKU already exists");
+                problem.setDetail(exception.getMessage());
 
-        return problem;
-    }
+                return problem;
+        }
+
+        @ExceptionHandler(CategoryNotFoundException.class)
+        ProblemDetail handleCategoryNotFound(
+                        CategoryNotFoundException exception) {
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.BAD_REQUEST);
+
+                problem.setTitle("Invalid category");
+                problem.setDetail(exception.getMessage());
+
+                return problem;
+        }
+
+        @ExceptionHandler(CategoryAlreadyExistsException.class)
+        ProblemDetail handleDuplicateCategory(
+                        CategoryAlreadyExistsException exception) {
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.CONFLICT);
+
+                problem.setTitle("Category already exists");
+                problem.setDetail(exception.getMessage());
+
+                return problem;
+        }
+
+        @ExceptionHandler(ProductNotFoundException.class)
+        ProblemDetail handleProductNotFound(
+                        ProductNotFoundException exception) {
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.NOT_FOUND);
+
+                problem.setTitle("Product not found");
+                problem.setDetail(exception.getMessage());
+
+                return problem;
+        }
+
+        @ExceptionHandler(InvalidProductFilterException.class)
+        ProblemDetail handleInvalidProductFilter(
+                        InvalidProductFilterException exception) {
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.BAD_REQUEST);
+
+                problem.setTitle("Invalid product filter");
+                problem.setDetail(exception.getMessage());
+
+                return problem;
+        }
 }

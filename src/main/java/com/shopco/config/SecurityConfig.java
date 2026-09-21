@@ -72,6 +72,21 @@ public class SecurityConfig {
                         .permitAll()
 
                         .requestMatchers(
+                                HttpMethod.GET,
+                                "/api/v1/products",
+                                "/api/v1/products/**",
+                                "/api/v1/categories",
+                                "/api/v1/categories/**"
+                        )
+                        .permitAll()
+
+                        // administration
+                        .requestMatchers(
+                                "/api/v1/admin/**"
+                        )
+                        .hasRole("ADMIN")
+
+                        .requestMatchers(
                                 "/actuator/health"
                         )
                         .permitAll()
