@@ -144,4 +144,19 @@ public class ApiExceptionHandler {
 
                 return problem;
         }
+
+        @ExceptionHandler(ProductVariantNotFoundException.class)
+        ProblemDetail handleProductVariantNotFound(
+                        ProductVariantNotFoundException exception) {
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.NOT_FOUND);
+
+                problem.setTitle(
+                                "Product variant not found");
+
+                problem.setDetail(
+                                exception.getMessage());
+
+                return problem;
+        }
 }
