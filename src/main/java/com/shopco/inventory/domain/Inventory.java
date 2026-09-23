@@ -7,66 +7,37 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Entity
-@Table(
-        name = "inventory",
-        uniqueConstraints = {
-                @UniqueConstraint(
-                        name = "uk_inventory_variant",
-                        columnNames = "variant_id"
-                )
-        }
-)
+@Table(name = "inventory", uniqueConstraints = {
+        @UniqueConstraint(name = "uk_inventory_variant", columnNames = "variant_id")
+})
 public class Inventory {
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
-    @Column(
-            nullable = false,
-            updatable = false,
-            columnDefinition = "BINARY(16)"
-    )
+    @Column(nullable = false, updatable = false, columnDefinition = "BINARY(16)")
     private UUID id;
 
     @OneToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(
-            name = "variant_id",
-            nullable = false
-    )
+    @JoinColumn(name = "variant_id", nullable = false)
     private ProductVariant variant;
 
-    @Column(
-            name = "quantity_on_hand",
-            nullable = false
-    )
+    @Column(name = "quantity_on_hand", nullable = false)
     private int quantityOnHand;
 
-    @Column(
-            name = "quantity_reserved",
-            nullable = false
-    )
+    @Column(name = "quantity_reserved", nullable = false)
     private int quantityReserved;
 
-    @Column(
-            name = "reorder_level",
-            nullable = false
-    )
+    @Column(name = "reorder_level", nullable = false)
     private int reorderLevel;
 
     @Version
     @Column(nullable = false)
     private long version;
 
-    @Column(
-            name = "created_at",
-            nullable = false,
-            updatable = false
-    )
+    @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
-    @Column(
-            name = "updated_at",
-            nullable = false
-    )
+    @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
     protected Inventory() {
@@ -75,8 +46,7 @@ public class Inventory {
     public Inventory(
             ProductVariant variant,
             int quantityOnHand,
-            int reorderLevel
-    ) {
+            int reorderLevel) {
         this.variant = variant;
         this.quantityOnHand = quantityOnHand;
         this.quantityReserved = 0;
@@ -96,20 +66,47 @@ public class Inventory {
     }
 
     public void setQuantityOnHand(
-            int quantityOnHand
-    ) {
+            int quantityOnHand) {
         if (quantityOnHand < quantityReserved) {
             throw new IllegalArgumentException(
-                    "Stock cannot be lower than reserved quantity."
-            );
+                    "Stock cannot be lower than reserved quantity.");
         }
 
         this.quantityOnHand = quantityOnHand;
     }
 
+    public void reserve(int quantity) {
+
+        if (quantity <= 0) {
+            throw new IllegalArgumentException(
+                    "Reservation quantity must be greater than zero.");
+        }
+
+        if (quantity > getAvailableQuantity()) {
+            throw new IllegalArgumentException(
+                    "Insufficient available stock.");
+        }
+
+        quantityReserved += quantity;
+    }
+
+    public void release(int quantity) {
+
+        if (quantity <= 0) {
+            throw new IllegalArgumentException(
+                    "Release quantity must be greater than zero.");
+        }
+
+        if (quantity > quantityReserved) {
+            throw new IllegalArgumentException(
+                    "Cannot release more stock than is reserved.");
+        }
+
+        quantityReserved -= quantity;
+    }
+
     public void setReorderLevel(
-            int reorderLevel
-    ) {
+            int reorderLevel) {
         this.reorderLevel = reorderLevel;
     }
 
@@ -138,8 +135,7 @@ public class Inventory {
     }
 
     public boolean isLowStock() {
-        return getAvailableQuantity()
-                <= reorderLevel;
+        return getAvailableQuantity() <= reorderLevel;
     }
 
     public long getVersion() {
