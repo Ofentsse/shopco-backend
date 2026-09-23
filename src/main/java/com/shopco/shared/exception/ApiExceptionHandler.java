@@ -159,4 +159,55 @@ public class ApiExceptionHandler {
 
                 return problem;
         }
+
+        @ExceptionHandler(CartItemNotFoundException.class)
+        ProblemDetail handleCartItemNotFound(
+                        CartItemNotFoundException exception) {
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.NOT_FOUND);
+
+                problem.setTitle("Cart item not found");
+                problem.setDetail(exception.getMessage());
+
+                return problem;
+        }
+
+        @ExceptionHandler(InsufficientStockException.class)
+        ProblemDetail handleInsufficientStock(
+                        InsufficientStockException exception) {
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.CONFLICT);
+
+                problem.setTitle("Insufficient stock");
+                problem.setDetail(exception.getMessage());
+
+                return problem;
+        }
+
+        @ExceptionHandler(EmptyCartException.class)
+        ProblemDetail handleEmptyCart(
+                        EmptyCartException exception) {
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.BAD_REQUEST);
+
+                problem.setTitle("Empty cart");
+                problem.setDetail(exception.getMessage());
+
+                return problem;
+        }
+
+        @ExceptionHandler(InvalidIdempotencyKeyException.class)
+        ProblemDetail handleInvalidIdempotencyKey(
+                        InvalidIdempotencyKeyException exception) {
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.BAD_REQUEST);
+
+                problem.setTitle(
+                                "Invalid idempotency key");
+
+                problem.setDetail(
+                                exception.getMessage());
+
+                return problem;
+        }
 }
