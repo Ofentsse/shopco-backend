@@ -91,6 +91,19 @@ public class SecurityConfig {
                         )
                         .permitAll()
 
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/v1/payments/payfast/notify"
+                        )
+                        .permitAll()
+
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/api/v1/payments/payfast/return",
+                                "/api/v1/payments/payfast/cancel"
+                        )
+                        .permitAll()
+
                         .anyRequest()
                         .authenticated()
                 )

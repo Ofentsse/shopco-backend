@@ -280,4 +280,81 @@ public class Order {
     public Instant getCreatedAt() {
         return createdAt;
     }
+
+    public User getUser() {
+        return user;
+    }
+
+    public String getDeliveryFirstName() {
+        return deliveryFirstName;
+    }
+
+    public String getDeliveryLastName() {
+        return deliveryLastName;
+    }
+
+    public String getDeliveryPhone() {
+        return deliveryPhone;
+    }
+
+    public String getDeliveryAddressLine1() {
+        return deliveryAddressLine1;
+    }
+
+    public String getDeliveryAddressLine2() {
+        return deliveryAddressLine2;
+    }
+
+    public String getDeliveryCity() {
+        return deliveryCity;
+    }
+
+    public String getDeliveryProvince() {
+        return deliveryProvince;
+    }
+
+    public String getDeliveryPostalCode() {
+        return deliveryPostalCode;
+    }
+
+    public String getDeliveryCountry() {
+        return deliveryCountry;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void markPaid() {
+
+        if (status != OrderStatus.PENDING_PAYMENT) {
+                throw new IllegalStateException(
+                        "Only pending-payment orders can be marked as paid."
+                );
+        }
+
+        status = OrderStatus.PAID;
+    }
+
+    public void markPaymentFailed() {
+
+        if (status != OrderStatus.PENDING_PAYMENT) {
+                throw new IllegalStateException(
+                        "Only pending-payment orders can fail payment."
+                );
+        }
+
+        status = OrderStatus.PAYMENT_FAILED;
+    }
+
+    public void cancel() {
+
+        if (status != OrderStatus.PENDING_PAYMENT) {
+                throw new IllegalStateException(
+                        "Only pending-payment orders can be cancelled."
+                );
+        }
+
+        status = OrderStatus.CANCELLED;
+    }
 }

@@ -161,4 +161,12 @@ public class OrderItem {
     public BigDecimal getLineTotal() {
         return lineTotal;
     }
+
+    public String getProductSlug() {
+        return productSlug;
+    }
+
+    public ProductVariant getVariant() {
+        return variant;
+    }
 }
