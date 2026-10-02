@@ -38,7 +38,10 @@ public record CheckoutRequest(
 
         @NotBlank
         @Size(max = 100)
-        String country
+        String country,
+
+        @Size(max = 64)
+        String promotionCode
 
 ) {
 }

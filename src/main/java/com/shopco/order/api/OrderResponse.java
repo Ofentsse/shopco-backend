@@ -10,13 +10,21 @@ import java.util.UUID;
 public record OrderResponse(
 
         UUID id,
+
         String orderNumber,
+
         OrderStatus status,
 
         List<OrderItemResponse> items,
 
         BigDecimal subtotal,
+
         BigDecimal shippingFee,
+
+        String promotionCode,
+
+        BigDecimal discountAmount,
+
         BigDecimal totalAmount,
 
         String currency,
