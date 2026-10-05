@@ -6,11 +6,13 @@ import com.shopco.order.domain.Order;
 import com.shopco.order.domain.OrderStatus;
 import com.shopco.review.api.CreateReviewRequest;
 import com.shopco.review.api.ReviewResponse;
+import com.shopco.review.api.ReviewSummaryResponse;
 import com.shopco.review.api.UpdateReviewRequest;
 import com.shopco.review.domain.ProductReview;
 import com.shopco.review.domain.ReviewStatus;
 import com.shopco.review.repository.ProductReviewRepository;
 import com.shopco.review.repository.ReviewPurchaseRepository;
+import com.shopco.review.repository.ReviewSummaryProjection;
 import com.shopco.shared.exception.ProductNotFoundException;
 import com.shopco.shared.exception.ReviewAlreadyExistsException;
 import com.shopco.shared.exception.ReviewNotFoundException;
@@ -24,6 +26,8 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.List;
 import java.util.UUID;
 
@@ -87,7 +91,8 @@ public class ProductReviewService {
                         );
 
         /*
-         * One review per customer per product.
+         * Only one review per customer
+         * per product.
          */
         if (reviewRepository
                 .existsByUser_IdAndProduct_Id(
@@ -99,10 +104,8 @@ public class ProductReviewService {
         }
 
         /*
-         * The customer must have a PAID order
+         * A review requires a PAID order
          * containing this product.
-         *
-         * We select the most recent qualifying order.
          */
         List<Order> qualifyingOrders =
                 purchaseRepository
@@ -154,19 +157,9 @@ public class ProductReviewService {
             Pageable pageable
     ) {
 
-        /*
-         * Return 404 when the product itself
-         * does not exist.
-         */
-        if (!productRepository
-                .existsById(
-                        productId
-                )) {
-
-            throw new ProductNotFoundException(
-                    productId.toString()
-            );
-        }
+        validateProductExists(
+                productId
+        );
 
         return reviewRepository
                 .findAllByProduct_IdAndStatus(
@@ -177,6 +170,65 @@ public class ProductReviewService {
                 .map(
                         this::toResponse
                 );
+    }
+
+    /*
+     * Storefront review summary.
+     *
+     * Only PUBLISHED reviews contribute
+     * to the public rating.
+     */
+    @Transactional(readOnly = true)
+    public ReviewSummaryResponse getSummary(
+            UUID productId
+    ) {
+
+        validateProductExists(
+                productId
+        );
+
+        ReviewSummaryProjection summary =
+                reviewRepository
+                        .getReviewSummary(
+                                productId,
+                                ReviewStatus.PUBLISHED
+                        );
+
+        long reviewCount =
+                summary == null
+                        || summary.getReviewCount() == null
+                        ? 0L
+                        : summary.getReviewCount();
+
+        BigDecimal averageRating;
+
+        if (summary == null
+                || summary.getAverageRating() == null) {
+
+            averageRating =
+                    BigDecimal.ZERO
+                            .setScale(
+                                    1,
+                                    RoundingMode.HALF_UP
+                            );
+
+        } else {
+
+            averageRating =
+                    BigDecimal.valueOf(
+                                    summary.getAverageRating()
+                            )
+                            .setScale(
+                                    1,
+                                    RoundingMode.HALF_UP
+                            );
+        }
+
+        return new ReviewSummaryResponse(
+                productId,
+                averageRating,
+                reviewCount
+        );
     }
 
     @Transactional
@@ -191,13 +243,6 @@ public class ProductReviewService {
                         email
                 );
 
-        /*
-         * Ownership is enforced directly
-         * by the repository query.
-         *
-         * A customer cannot edit another
-         * customer's review.
-         */
         ProductReview review =
                 reviewRepository
                         .findByIdAndUser_Id(
@@ -214,13 +259,6 @@ public class ProductReviewService {
                 request.body()
         );
 
-        /*
-         * No explicit save is required.
-         *
-         * The entity is managed inside the
-         * transaction and Hibernate dirty
-         * checking persists the changes.
-         */
         return toResponse(
                 review
         );
@@ -237,9 +275,6 @@ public class ProductReviewService {
                         email
                 );
 
-        /*
-         * Ownership is enforced here as well.
-         */
         ProductReview review =
                 reviewRepository
                         .findByIdAndUser_Id(
@@ -269,6 +304,21 @@ public class ProductReviewService {
                                         "Authenticated user no longer exists."
                                 )
                 );
+    }
+
+    private void validateProductExists(
+            UUID productId
+    ) {
+
+        if (!productRepository
+                .existsById(
+                        productId
+                )) {
+
+            throw new ProductNotFoundException(
+                    productId.toString()
+            );
+        }
     }
 
     private ReviewResponse toResponse(
