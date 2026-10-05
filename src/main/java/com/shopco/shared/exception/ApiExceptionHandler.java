@@ -356,4 +356,52 @@ public class ApiExceptionHandler {
 
                 return problem;
         }
+
+        @ExceptionHandler(ReviewAlreadyExistsException.class)
+        ProblemDetail handleReviewAlreadyExists(
+                        ReviewAlreadyExistsException exception) {
+
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.CONFLICT);
+
+                problem.setTitle(
+                                "Review already exists");
+
+                problem.setDetail(
+                                exception.getMessage());
+
+                return problem;
+        }
+
+        @ExceptionHandler(ReviewPurchaseRequiredException.class)
+        ProblemDetail handleReviewPurchaseRequired(
+                        ReviewPurchaseRequiredException exception) {
+
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.FORBIDDEN);
+
+                problem.setTitle(
+                                "Purchase required");
+
+                problem.setDetail(
+                                exception.getMessage());
+
+                return problem;
+        }
+
+        @ExceptionHandler(ReviewNotFoundException.class)
+        ProblemDetail handleReviewNotFound(
+                        ReviewNotFoundException exception) {
+
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.NOT_FOUND);
+
+                problem.setTitle(
+                                "Review not found");
+
+                problem.setDetail(
+                                exception.getMessage());
+
+                return problem;
+        }
 }
