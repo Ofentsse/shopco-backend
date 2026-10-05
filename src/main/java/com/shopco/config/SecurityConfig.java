@@ -104,6 +104,13 @@ public class SecurityConfig {
                         )
                         .permitAll()
 
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/v1/newsletter/subscriptions",
+                                "/api/v1/newsletter/unsubscribe"
+                        )
+                        .permitAll()
+
                         .anyRequest()
                         .authenticated()
                 )

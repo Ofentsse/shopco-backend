@@ -28,3 +28,7 @@ payments:
     return-url: https://aloof-armadillo-down.ngrok-free.dev/api/v1/payments/payfast/return
     cancel-url: https://aloof-armadillo-down.ngrok-free.dev/api/v1/payments/payfast/cancel
     notify-url: https://aloof-armadillo-down.ngrok-free.dev/api/v1/payments/payfast/notify
+
+newsletter:
+  unsubscribe:
+    secret: ${NEWSLETTER_UNSUBSCRIBE_SECRET}

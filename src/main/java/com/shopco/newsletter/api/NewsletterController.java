@@ -26,6 +26,11 @@ public class NewsletterController {
                 subscriptionService;
     }
 
+    /*
+     * =========================================================
+     * SUBSCRIBE
+     * =========================================================
+     */
     @PostMapping(
             "/subscriptions"
     )
@@ -40,6 +45,28 @@ public class NewsletterController {
 
         return subscriptionService.subscribe(
                 request.email()
+        );
+    }
+
+    /*
+     * =========================================================
+     * UNSUBSCRIBE
+     * =========================================================
+     */
+    @PostMapping(
+            "/unsubscribe"
+    )
+    @ResponseStatus(
+            HttpStatus.OK
+    )
+    public NewsletterSubscriptionResponse unsubscribe(
+            @Valid
+            @RequestBody
+            NewsletterUnsubscribeRequest request
+    ) {
+
+        return subscriptionService.unsubscribe(
+                request.token()
         );
     }
 }

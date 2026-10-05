@@ -404,4 +404,20 @@ public class ApiExceptionHandler {
 
                 return problem;
         }
+
+        @ExceptionHandler(InvalidNewsletterUnsubscribeTokenException.class)
+        ProblemDetail handleInvalidNewsletterUnsubscribeToken(
+                        InvalidNewsletterUnsubscribeTokenException exception) {
+
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.BAD_REQUEST);
+
+                problem.setTitle(
+                                "Invalid unsubscribe link");
+
+                problem.setDetail(
+                                exception.getMessage());
+
+                return problem;
+        }
 }
