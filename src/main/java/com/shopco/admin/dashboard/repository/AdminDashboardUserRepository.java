@@ -9,9 +9,12 @@ import java.util.UUID;
 public interface AdminDashboardUserRepository
         extends Repository<User, UUID> {
 
-    @Query("""
-            select count(u.id)
-            from User u
-            """)
+    @Query(
+            value = """
+                    SELECT COUNT(*)
+                    FROM users
+                    """,
+            nativeQuery = true
+    )
     long countAllUsers();
 }

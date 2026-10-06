@@ -9,16 +9,22 @@ import java.util.UUID;
 public interface AdminDashboardProductRepository
         extends Repository<Product, UUID> {
 
-    @Query("""
-            select count(p.id)
-            from Product p
-            """)
+    @Query(
+            value = """
+                    SELECT COUNT(*)
+                    FROM products
+                    """,
+            nativeQuery = true
+    )
     long countAllProducts();
 
-    @Query("""
-            select count(p.id)
-            from Product p
-            where p.active = true
-            """)
+    @Query(
+            value = """
+                    SELECT COUNT(*)
+                    FROM products
+                    WHERE active = TRUE
+                    """,
+            nativeQuery = true
+    )
     long countActiveProducts();
 }

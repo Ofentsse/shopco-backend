@@ -6,7 +6,6 @@ import com.shopco.admin.dashboard.repository.AdminDashboardProductRepository;
 import com.shopco.admin.dashboard.repository.AdminDashboardUserRepository;
 import com.shopco.newsletter.domain.NewsletterStatus;
 import com.shopco.newsletter.repository.NewsletterSubscriberRepository;
-import com.shopco.order.domain.OrderStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,6 +19,18 @@ public class AdminDashboardService {
     private static final String CURRENCY =
             "ZAR";
 
+    private static final String STATUS_PAID =
+            "PAID";
+
+    private static final String STATUS_PENDING_PAYMENT =
+            "PENDING_PAYMENT";
+
+    private static final String STATUS_PAYMENT_FAILED =
+            "PAYMENT_FAILED";
+
+    private static final String STATUS_CANCELLED =
+            "CANCELLED";
+
     private final AdminDashboardUserRepository
             userRepository;
 
@@ -30,13 +41,13 @@ public class AdminDashboardService {
             orderRepository;
 
     private final NewsletterSubscriberRepository
-            newsletterRepository;
+            newsletterSubscriberRepository;
 
     public AdminDashboardService(
             AdminDashboardUserRepository userRepository,
             AdminDashboardProductRepository productRepository,
             AdminDashboardOrderRepository orderRepository,
-            NewsletterSubscriberRepository newsletterRepository
+            NewsletterSubscriberRepository newsletterSubscriberRepository
     ) {
 
         this.userRepository =
@@ -48,27 +59,17 @@ public class AdminDashboardService {
         this.orderRepository =
                 orderRepository;
 
-        this.newsletterRepository =
-                newsletterRepository;
+        this.newsletterSubscriberRepository =
+                newsletterSubscriberRepository;
     }
 
     @Transactional(readOnly = true)
     public AdminDashboardResponse getDashboard() {
 
-        /*
-         * =====================================================
-         * USERS
-         * =====================================================
-         */
         long totalUsers =
                 userRepository
                         .countAllUsers();
 
-        /*
-         * =====================================================
-         * PRODUCTS
-         * =====================================================
-         */
         long totalProducts =
                 productRepository
                         .countAllProducts();
@@ -77,51 +78,38 @@ public class AdminDashboardService {
                 productRepository
                         .countActiveProducts();
 
-        /*
-         * =====================================================
-         * ORDERS
-         * =====================================================
-         */
         long totalOrders =
                 orderRepository
                         .countAllOrders();
 
         long paidOrders =
                 orderRepository
-                        .countByOrderStatus(
-                                OrderStatus.PAID
+                        .countByStatus(
+                                STATUS_PAID
                         );
 
         long pendingPaymentOrders =
                 orderRepository
-                        .countByOrderStatus(
-                                OrderStatus.PENDING_PAYMENT
+                        .countByStatus(
+                                STATUS_PENDING_PAYMENT
                         );
 
         long paymentFailedOrders =
                 orderRepository
-                        .countByOrderStatus(
-                                OrderStatus.PAYMENT_FAILED
+                        .countByStatus(
+                                STATUS_PAYMENT_FAILED
                         );
 
         long cancelledOrders =
                 orderRepository
-                        .countByOrderStatus(
-                                OrderStatus.CANCELLED
+                        .countByStatus(
+                                STATUS_CANCELLED
                         );
 
-        /*
-         * =====================================================
-         * REVENUE
-         * =====================================================
-         *
-         * Only successfully PAID orders contribute
-         * to recognised dashboard revenue.
-         */
         BigDecimal paidRevenue =
                 orderRepository
                         .sumTotalAmountByStatus(
-                                OrderStatus.PAID
+                                STATUS_PAID
                         );
 
         if (paidRevenue == null) {
@@ -136,22 +124,12 @@ public class AdminDashboardService {
                         RoundingMode.HALF_UP
                 );
 
-        /*
-         * =====================================================
-         * NEWSLETTER
-         * =====================================================
-         */
         long activeNewsletterSubscribers =
-                newsletterRepository
+                newsletterSubscriberRepository
                         .countByStatus(
                                 NewsletterStatus.SUBSCRIBED
                         );
 
-        /*
-         * =====================================================
-         * RESPONSE
-         * =====================================================
-         */
         return new AdminDashboardResponse(
                 totalUsers,
                 totalProducts,
