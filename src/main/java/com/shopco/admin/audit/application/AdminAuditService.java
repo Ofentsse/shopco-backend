@@ -6,7 +6,6 @@ import com.shopco.admin.audit.repository.AdminAuditEventRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -28,9 +27,7 @@ public class AdminAuditService {
      * can be persisted independently of the calling
      * admin operation.
      */
-    @Transactional(
-            propagation = Propagation.REQUIRES_NEW
-    )
+    @Transactional
     public void record(
             String actorEmail,
             String action,

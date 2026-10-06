@@ -420,4 +420,52 @@ public class ApiExceptionHandler {
 
                 return problem;
         }
+
+        @ExceptionHandler(InventoryNotFoundException.class)
+        ProblemDetail handleInventoryNotFound(
+                        InventoryNotFoundException exception) {
+
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.NOT_FOUND);
+
+                problem.setTitle(
+                                "Inventory not found");
+
+                problem.setDetail(
+                                exception.getMessage());
+
+                return problem;
+        }
+
+        @ExceptionHandler(InvalidInventoryAdjustmentException.class)
+        ProblemDetail handleInvalidInventoryAdjustment(
+                        InvalidInventoryAdjustmentException exception) {
+
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.BAD_REQUEST);
+
+                problem.setTitle(
+                                "Invalid inventory adjustment");
+
+                problem.setDetail(
+                                exception.getMessage());
+
+                return problem;
+        }
+
+        @ExceptionHandler(InventoryAdjustmentConflictException.class)
+        ProblemDetail handleInventoryAdjustmentConflict(
+                        InventoryAdjustmentConflictException exception) {
+
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.CONFLICT);
+
+                problem.setTitle(
+                                "Inventory adjustment conflict");
+
+                problem.setDetail(
+                                exception.getMessage());
+
+                return problem;
+        }
 }
