@@ -1,6 +1,9 @@
 package com.shopco.config;
 
 import com.shopco.auth.security.ShopcoUserDetailsService;
+import com.shopco.security.ApiAccessDeniedHandler;
+import com.shopco.security.ApiAuthenticationEntryPoint;
+import com.shopco.security.PublicEndpointRateLimitFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -9,10 +12,12 @@ import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 
 @Configuration
@@ -41,18 +46,27 @@ public class SecurityConfig {
                 passwordEncoder
         );
 
-        return new ProviderManager(provider);
+        return new ProviderManager(
+                provider
+        );
     }
 
     @Bean
     SecurityFilterChain securityFilterChain(
             HttpSecurity http,
-            JwtAuthenticationConverter
-                    jwtAuthenticationConverter
+            JwtAuthenticationConverter jwtAuthenticationConverter,
+            ApiAuthenticationEntryPoint authenticationEntryPoint,
+            ApiAccessDeniedHandler accessDeniedHandler
     ) throws Exception {
 
+        PublicEndpointRateLimitFilter
+                rateLimitFilter =
+                new PublicEndpointRateLimitFilter();
+
         http
-                .csrf(csrf -> csrf.disable())
+                .csrf(
+                        AbstractHttpConfigurer::disable
+                )
 
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(
@@ -60,8 +74,49 @@ public class SecurityConfig {
                         )
                 )
 
+                .formLogin(
+                        AbstractHttpConfigurer::disable
+                )
+
+                .httpBasic(
+                        AbstractHttpConfigurer::disable
+                )
+
+                /*
+                 * Consistent API security errors.
+                 *
+                 * 401:
+                 * missing / invalid authentication
+                 *
+                 * 403:
+                 * authenticated but insufficient
+                 * privileges
+                 */
+                .exceptionHandling(exceptions ->
+                        exceptions
+
+                                .authenticationEntryPoint(
+                                        authenticationEntryPoint
+                                )
+
+                                .accessDeniedHandler(
+                                        accessDeniedHandler
+                                )
+                )
+
+                /*
+                 * Public endpoint abuse protection.
+                 */
+                .addFilterBefore(
+                        rateLimitFilter,
+                        BearerTokenAuthenticationFilter.class
+                )
+
                 .authorizeHttpRequests(auth -> auth
 
+                        /*
+                         * Authentication.
+                         */
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/v1/auth/register",
@@ -71,6 +126,9 @@ public class SecurityConfig {
                         )
                         .permitAll()
 
+                        /*
+                         * Public catalog.
+                         */
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/v1/products",
@@ -80,30 +138,9 @@ public class SecurityConfig {
                         )
                         .permitAll()
 
-                        // administration
-                        .requestMatchers(
-                                "/api/v1/admin/**"
-                        )
-                        .hasRole("ADMIN")
-
-                        .requestMatchers(
-                                "/actuator/health"
-                        )
-                        .permitAll()
-
-                        .requestMatchers(
-                                HttpMethod.POST,
-                                "/api/v1/payments/payfast/notify"
-                        )
-                        .permitAll()
-
-                        .requestMatchers(
-                                HttpMethod.GET,
-                                "/api/v1/payments/payfast/return",
-                                "/api/v1/payments/payfast/cancel"
-                        )
-                        .permitAll()
-
+                        /*
+                         * Newsletter.
+                         */
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/v1/newsletter/subscriptions",
@@ -111,16 +148,71 @@ public class SecurityConfig {
                         )
                         .permitAll()
 
+                        /*
+                         * PayFast server callback.
+                         */
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/v1/payments/payfast/notify"
+                        )
+                        .permitAll()
+
+                        /*
+                         * PayFast browser redirects.
+                         */
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/api/v1/payments/payfast/return",
+                                "/api/v1/payments/payfast/cancel"
+                        )
+                        .permitAll()
+
+                        /*
+                         * Basic health endpoint.
+                         */
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/actuator/health"
+                        )
+                        .permitAll()
+
+                        /*
+                         * Administration.
+                         */
+                        .requestMatchers(
+                                "/api/v1/admin/**"
+                        )
+                        .hasRole("ADMIN")
+
+                        /*
+                         * Everything else requires
+                         * authentication.
+                         */
                         .anyRequest()
                         .authenticated()
                 )
 
                 .oauth2ResourceServer(oauth2 ->
-                        oauth2.jwt(jwt ->
-                                jwt.jwtAuthenticationConverter(
-                                        jwtAuthenticationConverter
+                        oauth2
+
+                                /*
+                                 * Apply the same 401/403
+                                 * handlers specifically to
+                                 * bearer-token processing.
+                                 */
+                                .authenticationEntryPoint(
+                                        authenticationEntryPoint
                                 )
-                        )
+
+                                .accessDeniedHandler(
+                                        accessDeniedHandler
+                                )
+
+                                .jwt(jwt ->
+                                        jwt.jwtAuthenticationConverter(
+                                                jwtAuthenticationConverter
+                                        )
+                                )
                 );
 
         return http.build();

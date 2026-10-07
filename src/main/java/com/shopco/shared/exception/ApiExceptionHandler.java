@@ -7,6 +7,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+import org.springframework.security.access.AccessDeniedException;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -56,8 +58,8 @@ public class ApiExceptionHandler {
                                 HttpStatus.UNAUTHORIZED);
 
                 problem.setTitle("Authentication failed");
-                problem.setDetail(
-                                "Invalid email or password.");
+                problem.setDetail("Invalid email or password.");
+                problem.setProperty("code", "INVALID_CREDENTIALS");
 
                 return problem;
         }
@@ -465,6 +467,26 @@ public class ApiExceptionHandler {
 
                 problem.setDetail(
                                 exception.getMessage());
+
+                return problem;
+        }
+
+        @ExceptionHandler(AccessDeniedException.class)
+        ProblemDetail handleAccessDenied(
+                        AccessDeniedException exception) {
+
+                ProblemDetail problem = ProblemDetail.forStatus(
+                                HttpStatus.FORBIDDEN);
+
+                problem.setTitle(
+                                "Access denied");
+
+                problem.setDetail(
+                                "You do not have permission to access this resource.");
+
+                problem.setProperty(
+                                "code",
+                                "ACCESS_DENIED");
 
                 return problem;
         }

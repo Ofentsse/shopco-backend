@@ -19,14 +19,47 @@ import java.util.Base64;
 @Configuration
 public class JwtConfig {
 
+    private static final int MINIMUM_HS256_KEY_BYTES = 32;
+
     @Bean
     SecretKey jwtSecretKey(
             @Value("${security.jwt.secret}")
             String encodedSecret
     ) {
 
-        byte[] secretBytes =
-                Base64.getDecoder().decode(encodedSecret);
+        if (encodedSecret == null
+                || encodedSecret.isBlank()) {
+
+            throw new IllegalStateException(
+                    "JWT secret must be configured."
+            );
+        }
+
+        byte[] secretBytes;
+
+        try {
+
+            secretBytes =
+                    Base64.getDecoder()
+                            .decode(
+                                    encodedSecret.trim()
+                            );
+
+        } catch (IllegalArgumentException exception) {
+
+            throw new IllegalStateException(
+                    "JWT secret must be valid Base64.",
+                    exception
+            );
+        }
+
+        if (secretBytes.length
+                < MINIMUM_HS256_KEY_BYTES) {
+
+            throw new IllegalStateException(
+                    "JWT secret must decode to at least 32 bytes for HS256."
+            );
+        }
 
         return new SecretKeySpec(
                 secretBytes,
@@ -41,27 +74,43 @@ public class JwtConfig {
 
         return NimbusJwtEncoder
                 .withSecretKey(secretKey)
-                .algorithm(MacAlgorithm.HS256)
+                .algorithm(
+                        MacAlgorithm.HS256
+                )
                 .build();
     }
 
     @Bean
     JwtDecoder jwtDecoder(
             SecretKey secretKey,
+
             @Value("${security.jwt.issuer}")
             String issuer
     ) {
 
+        if (issuer == null
+                || issuer.isBlank()) {
+
+            throw new IllegalStateException(
+                    "JWT issuer must be configured."
+            );
+        }
+
         NimbusJwtDecoder decoder =
                 NimbusJwtDecoder
-                        .withSecretKey(secretKey)
-                        .macAlgorithm(MacAlgorithm.HS256)
+                        .withSecretKey(
+                                secretKey
+                        )
+                        .macAlgorithm(
+                                MacAlgorithm.HS256
+                        )
                         .build();
 
         decoder.setJwtValidator(
-                JwtValidators.createDefaultWithIssuer(
-                        issuer
-                )
+                JwtValidators
+                        .createDefaultWithIssuer(
+                                issuer.trim()
+                        )
         );
 
         return decoder;
@@ -74,7 +123,18 @@ public class JwtConfig {
         JwtGrantedAuthoritiesConverter roles =
                 new JwtGrantedAuthoritiesConverter();
 
-        roles.setAuthoritiesClaimName("roles");
+        roles.setAuthoritiesClaimName(
+                "roles"
+        );
+
+        /*
+         * Tokens already contain:
+         *
+         * ROLE_CUSTOMER
+         * ROLE_ADMIN
+         *
+         * so Spring must not add another prefix.
+         */
         roles.setAuthorityPrefix("");
 
         JwtAuthenticationConverter converter =

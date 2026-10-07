@@ -58,7 +58,7 @@ public class RefreshTokenService {
         );
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = InvalidRefreshTokenException.class)
     public IssuedRefreshToken rotate(
             String rawToken
     ) {
