@@ -2,6 +2,7 @@ package com.shopco.newsletter.api.admin;
 
 import com.shopco.newsletter.application.AdminNewsletterService;
 import com.shopco.newsletter.domain.NewsletterStatus;
+import com.shopco.shared.validation.PageableValidator;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Set;
 import java.util.UUID;
 
 @RestController
@@ -26,6 +28,10 @@ import java.util.UUID;
         "hasRole('ADMIN')"
 )
 public class AdminNewsletterController {
+
+    private static final Set<String>
+            ALLOWED_SORT_FIELDS =
+            Set.of();
 
     private final AdminNewsletterService
             newsletterService;
@@ -38,15 +44,11 @@ public class AdminNewsletterController {
                 newsletterService;
     }
 
-    /*
-     * =========================================================
-     * LIST SUBSCRIBERS
-     * =========================================================
-     */
     @GetMapping(
             "/subscribers"
     )
     public Page<AdminNewsletterSubscriberResponse> findAll(
+
             @RequestParam(
                     required = false
             )
@@ -55,37 +57,31 @@ public class AdminNewsletterController {
             Pageable pageable
     ) {
 
-        return newsletterService
-                .findAll(
-                        status,
-                        pageable
-                );
+        PageableValidator.validate(
+                pageable,
+                ALLOWED_SORT_FIELDS
+        );
+
+        return newsletterService.findAll(
+                status,
+                pageable
+        );
     }
 
-    /*
-     * =========================================================
-     * GET SINGLE SUBSCRIBER
-     * =========================================================
-     */
     @GetMapping(
             "/subscribers/{subscriberId}"
     )
     public AdminNewsletterSubscriberResponse findById(
+
             @PathVariable
             UUID subscriberId
     ) {
 
-        return newsletterService
-                .findById(
-                        subscriberId
-                );
+        return newsletterService.findById(
+                subscriberId
+        );
     }
 
-    /*
-     * =========================================================
-     * STATISTICS
-     * =========================================================
-     */
     @GetMapping(
             "/stats"
     )
@@ -95,11 +91,6 @@ public class AdminNewsletterController {
                 .getStats();
     }
 
-    /*
-     * =========================================================
-     * MANUAL SUBSCRIBE
-     * =========================================================
-     */
     @PostMapping(
             "/subscribers"
     )
@@ -107,60 +98,45 @@ public class AdminNewsletterController {
             HttpStatus.CREATED
     )
     public AdminNewsletterSubscriberResponse subscribe(
+
             @Valid
             @RequestBody
             AdminNewsletterSubscribeRequest request
     ) {
 
-        return newsletterService
-                .subscribe(
-                        request.email()
-                );
+        return newsletterService.subscribe(
+                request.email()
+        );
     }
 
-    /*
-     * =========================================================
-     * UNSUBSCRIBE
-     * =========================================================
-     */
     @PostMapping(
             "/subscribers/{subscriberId}/unsubscribe"
     )
     public AdminNewsletterSubscriberResponse unsubscribe(
+
             @PathVariable
             UUID subscriberId
     ) {
 
-        return newsletterService
-                .unsubscribe(
-                        subscriberId
-                );
+        return newsletterService.unsubscribe(
+                subscriberId
+        );
     }
 
-    /*
-     * =========================================================
-     * RESUBSCRIBE
-     * =========================================================
-     */
     @PostMapping(
             "/subscribers/{subscriberId}/resubscribe"
     )
     public AdminNewsletterSubscriberResponse resubscribe(
+
             @PathVariable
             UUID subscriberId
     ) {
 
-        return newsletterService
-                .resubscribe(
-                        subscriberId
-                );
+        return newsletterService.resubscribe(
+                subscriberId
+        );
     }
 
-    /*
-     * =========================================================
-     * CAMPAIGN RECIPIENTS
-     * =========================================================
-     */
     @GetMapping(
             "/recipients"
     )
@@ -168,9 +144,13 @@ public class AdminNewsletterController {
             Pageable pageable
     ) {
 
-        return newsletterService
-                .findRecipients(
-                        pageable
-                );
+        PageableValidator.validate(
+                pageable,
+                ALLOWED_SORT_FIELDS
+        );
+
+        return newsletterService.findRecipients(
+                pageable
+        );
     }
 }

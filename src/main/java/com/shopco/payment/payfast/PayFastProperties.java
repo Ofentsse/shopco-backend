@@ -19,46 +19,91 @@ public class PayFastProperties {
     private final String merchantKey;
     private final String passphrase;
 
+    private final boolean
+            sourceIpValidationEnabled;
+
     public PayFastProperties(
 
-            @Value("${payments.payfast.sandbox:true}")
+            @Value(
+                    "${payments.payfast.sandbox:true}"
+            )
             boolean sandbox,
 
-            @Value("${payments.payfast.process-url}")
+            @Value(
+                    "${payments.payfast.process-url}"
+            )
             String processUrl,
 
-            @Value("${payments.payfast.validate-url}")
+            @Value(
+                    "${payments.payfast.validate-url}"
+            )
             String validateUrl,
 
-            @Value("${payments.payfast.return-url}")
+            @Value(
+                    "${payments.payfast.return-url}"
+            )
             String returnUrl,
 
-            @Value("${payments.payfast.cancel-url}")
+            @Value(
+                    "${payments.payfast.cancel-url}"
+            )
             String cancelUrl,
 
-            @Value("${payments.payfast.notify-url}")
+            @Value(
+                    "${payments.payfast.notify-url}"
+            )
             String notifyUrl,
 
-            @Value("${payments.payfast.merchant-id:}")
+            @Value(
+                    "${payments.payfast.merchant-id:}"
+            )
             String merchantId,
 
-            @Value("${payments.payfast.merchant-key:}")
+            @Value(
+                    "${payments.payfast.merchant-key:}"
+            )
             String merchantKey,
 
-            @Value("${payments.payfast.passphrase:}")
-            String passphrase
+            @Value(
+                    "${payments.payfast.passphrase:}"
+            )
+            String passphrase,
+
+            @Value(
+                    "${payments.payfast.source-ip-validation-enabled:false}"
+            )
+            boolean sourceIpValidationEnabled
     ) {
-        this.sandbox = sandbox;
-        this.processUrl = processUrl;
-        this.validateUrl = validateUrl;
 
-        this.returnUrl = returnUrl;
-        this.cancelUrl = cancelUrl;
-        this.notifyUrl = notifyUrl;
+        this.sandbox =
+                sandbox;
 
-        this.merchantId = merchantId;
-        this.merchantKey = merchantKey;
-        this.passphrase = passphrase;
+        this.processUrl =
+                processUrl;
+
+        this.validateUrl =
+                validateUrl;
+
+        this.returnUrl =
+                returnUrl;
+
+        this.cancelUrl =
+                cancelUrl;
+
+        this.notifyUrl =
+                notifyUrl;
+
+        this.merchantId =
+                merchantId;
+
+        this.merchantKey =
+                merchantKey;
+
+        this.passphrase =
+                passphrase;
+
+        this.sourceIpValidationEnabled =
+                sourceIpValidationEnabled;
     }
 
     public boolean isSandbox() {
@@ -97,6 +142,12 @@ public class PayFastProperties {
         return passphrase;
     }
 
+    public boolean
+    isSourceIpValidationEnabled() {
+
+        return sourceIpValidationEnabled;
+    }
+
     public void validateConfiguration() {
 
         if (merchantId == null
@@ -112,6 +163,14 @@ public class PayFastProperties {
 
             throw new IllegalStateException(
                     "PayFast merchant key is not configured."
+            );
+        }
+
+        if (validateUrl == null
+                || validateUrl.isBlank()) {
+
+            throw new IllegalStateException(
+                    "PayFast validation URL is not configured."
             );
         }
     }

@@ -11,6 +11,8 @@ import java.util.Map;
 @Component
 public class PayFastNotificationParser {
 
+    private static final int MAX_FIELDS = 64;
+
     public Map<String, String> parse(
             byte[] rawBody
     ) {
@@ -27,41 +29,71 @@ public class PayFastNotificationParser {
                         StandardCharsets.UTF_8
                 );
 
+        if (body.isBlank()) {
+
+            throw new InvalidPayFastNotificationException();
+        }
+
+        String[] pairs =
+                body.split(
+                        "&",
+                        -1
+                );
+
+        if (pairs.length > MAX_FIELDS) {
+
+            throw new InvalidPayFastNotificationException();
+        }
+
         Map<String, String> fields =
                 new LinkedHashMap<>();
 
-        String[] pairs =
-                body.split("&");
-
         for (String pair : pairs) {
 
-            if (pair.isBlank()) {
-                continue;
-            }
+            int separator =
+                    pair.indexOf('=');
 
-            String[] parts =
-                    pair.split(
-                            "=",
-                            2
-                    );
-
-            String key =
-                    decode(parts[0]);
-
-            String value =
-                    parts.length == 2
-                            ? decode(parts[1])
-                            : "";
-
-            if (fields.containsKey(key)) {
+            if (separator <= 0) {
 
                 throw new InvalidPayFastNotificationException();
             }
 
-            fields.put(
+            String key =
+                    decode(
+                            pair.substring(
+                                    0,
+                                    separator
+                            )
+                    );
+
+            String value =
+                    decode(
+                            pair.substring(
+                                    separator + 1
+                            )
+                    );
+
+            if (key.isBlank()
+                    || !key.matches(
+                            "^[A-Za-z0-9_]+$"
+                    )) {
+
+                throw new InvalidPayFastNotificationException();
+            }
+
+            /*
+             * Duplicate form keys are rejected.
+             *
+             * This avoids ambiguous signature/
+             * canonicalisation behaviour.
+             */
+            if (fields.putIfAbsent(
                     key,
                     value
-            );
+            ) != null) {
+
+                throw new InvalidPayFastNotificationException();
+            }
         }
 
         return fields;

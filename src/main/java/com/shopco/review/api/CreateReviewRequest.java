@@ -1,5 +1,6 @@
 package com.shopco.review.api;
 
+import com.shopco.shared.validation.ValidationLimits;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
@@ -10,10 +11,18 @@ public record CreateReviewRequest(
         @Max(5)
         int rating,
 
-        @Size(max = 150)
+        @Size(
+                max =
+                        ValidationLimits
+                                .REVIEW_TITLE_MAX
+        )
         String title,
 
-        @Size(max = 2000)
+        @Size(
+                max =
+                        ValidationLimits
+                                .REVIEW_BODY_MAX
+        )
         String body
 
 ) {

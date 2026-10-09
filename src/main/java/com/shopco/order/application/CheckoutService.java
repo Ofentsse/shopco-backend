@@ -19,10 +19,17 @@ import com.shopco.promotion.domain.PromotionRedemption;
 import com.shopco.promotion.repository.PromotionRedemptionRepository;
 import com.shopco.shared.exception.EmptyCartException;
 import com.shopco.shared.exception.InsufficientStockException;
+import com.shopco.shared.validation.ValidationLimits;
 import com.shopco.user.domain.User;
 import com.shopco.user.repository.UserRepository;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
 import java.util.Comparator;
@@ -31,408 +38,491 @@ import java.util.Locale;
 import java.util.UUID;
 
 @Service
+@Validated
 public class CheckoutService {
 
-        private static final BigDecimal SHIPPING_FEE = BigDecimal.ZERO;
+    private static final BigDecimal SHIPPING_FEE =
+            BigDecimal.ZERO;
 
-        private final UserRepository userRepository;
+    private final UserRepository
+            userRepository;
 
-        private final CartRepository cartRepository;
+    private final CartRepository
+            cartRepository;
 
-        private final InventoryRepository inventoryRepository;
+    private final InventoryRepository
+            inventoryRepository;
 
-        private final OrderRepository orderRepository;
+    private final OrderRepository
+            orderRepository;
 
-        private final PromotionCheckoutService promotionCheckoutService;
+    private final PromotionCheckoutService
+            promotionCheckoutService;
 
-        private final PromotionRedemptionRepository promotionRedemptionRepository;
+    private final PromotionRedemptionRepository
+            promotionRedemptionRepository;
 
-        public CheckoutService(
-                        UserRepository userRepository,
-                        CartRepository cartRepository,
-                        InventoryRepository inventoryRepository,
-                        OrderRepository orderRepository,
-                        PromotionCheckoutService promotionCheckoutService,
-                        PromotionRedemptionRepository promotionRedemptionRepository) {
+    public CheckoutService(
+            UserRepository userRepository,
+            CartRepository cartRepository,
+            InventoryRepository inventoryRepository,
+            OrderRepository orderRepository,
+            PromotionCheckoutService promotionCheckoutService,
+            PromotionRedemptionRepository promotionRedemptionRepository
+    ) {
 
-                this.userRepository = userRepository;
+        this.userRepository =
+                userRepository;
 
-                this.cartRepository = cartRepository;
+        this.cartRepository =
+                cartRepository;
 
-                this.inventoryRepository = inventoryRepository;
+        this.inventoryRepository =
+                inventoryRepository;
 
-                this.orderRepository = orderRepository;
+        this.orderRepository =
+                orderRepository;
 
-                this.promotionCheckoutService = promotionCheckoutService;
+        this.promotionCheckoutService =
+                promotionCheckoutService;
 
-                this.promotionRedemptionRepository = promotionRedemptionRepository;
+        this.promotionRedemptionRepository =
+                promotionRedemptionRepository;
+    }
+
+    @Transactional
+    public OrderResponse checkout(
+
+            @NotBlank
+            @Email
+            @Size(max = ValidationLimits.EMAIL_MAX)
+            String email,
+
+            @NotBlank
+            @Size(max = ValidationLimits.IDEMPOTENCY_KEY_MAX)
+            String idempotencyKey,
+
+            @NotNull
+            @Valid
+            CheckoutRequest request
+    ) {
+
+        String normalizedIdempotencyKey =
+                idempotencyKey.trim();
+
+        User user =
+                userRepository
+                        .findByEmailIgnoreCase(
+                                email.trim()
+                        )
+                        .orElseThrow(
+                                () ->
+                                        new IllegalStateException(
+                                                "Authenticated user no longer exists."
+                                        )
+                        );
+
+        /*
+         * =========================================================
+         * IDEMPOTENT CHECKOUT
+         * =========================================================
+         *
+         * Retry with the same idempotency key:
+         *
+         * return the existing order.
+         *
+         * Do not:
+         *
+         * reserve inventory again
+         * apply promotion again
+         * create another redemption
+         * clear the cart again
+         */
+        var existingOrder =
+                orderRepository
+                        .findByUserIdAndIdempotencyKey(
+                                user.getId(),
+                                normalizedIdempotencyKey
+                        );
+
+        if (existingOrder.isPresent()) {
+
+            return toResponse(
+                    existingOrder.get()
+            );
         }
 
-        @Transactional
-        public OrderResponse checkout(
-                        String email,
-                        String idempotencyKey,
-                        CheckoutRequest request) {
+        /*
+         * =========================================================
+         * CART
+         * =========================================================
+         */
 
-                User user = userRepository
-                                .findByEmailIgnoreCase(
-                                                email)
-                                .orElseThrow(
-                                                () -> new IllegalStateException(
-                                                                "Authenticated user no longer exists."));
+        Cart cart =
+                cartRepository
+                        .findByUserId(
+                                user.getId()
+                        )
+                        .orElseThrow(
+                                EmptyCartException::new
+                        );
 
-                /*
-                 * If the client retries the same checkout,
-                 * return the already-created order.
-                 *
-                 * This prevents duplicate orders,
-                 * inventory reservations and promotion
-                 * reservations.
-                 */
-                var existingOrder = orderRepository
-                                .findByUserIdAndIdempotencyKey(
-                                                user.getId(),
-                                                idempotencyKey);
+        if (cart.getItems().isEmpty()) {
 
-                if (existingOrder.isPresent()) {
+            throw new EmptyCartException();
+        }
 
-                        return toResponse(
-                                        existingOrder.get());
-                }
+        /*
+         * Acquire inventory locks in deterministic
+         * variant-ID order.
+         *
+         * This reduces deadlock risk when concurrent
+         * checkouts contain overlapping variants.
+         */
+        List<CartItem> cartItems =
+                cart
+                        .getItems()
+                        .stream()
+                        .sorted(
+                                Comparator.comparing(
+                                        item ->
+                                                item
+                                                        .getVariant()
+                                                        .getId()
+                                                        .toString()
+                                )
+                        )
+                        .toList();
 
-                Cart cart = cartRepository
-                                .findByUserId(
-                                                user.getId())
-                                .orElseThrow(
-                                                EmptyCartException::new);
+        /*
+         * =========================================================
+         * INVENTORY RESERVATION + SUBTOTAL
+         * =========================================================
+         */
 
-                if (cart.getItems().isEmpty()) {
+        BigDecimal subtotal =
+                BigDecimal.ZERO;
 
-                        throw new EmptyCartException();
-                }
+        for (CartItem cartItem : cartItems) {
 
-                /*
-                 * Always acquire inventory locks
-                 * in deterministic variant order.
-                 *
-                 * This reduces deadlock risk when
-                 * concurrent checkouts contain the
-                 * same product variants.
-                 */
-                List<CartItem> cartItems = cart.getItems()
-                                .stream()
-                                .sorted(
-                                                Comparator.comparing(
-                                                                item -> item
-                                                                                .getVariant()
-                                                                                .getId()
-                                                                                .toString()))
-                                .toList();
+            ProductVariant variant =
+                    cartItem.getVariant();
 
-                /*
-                 * The subtotal is always recalculated
-                 * from server-side product prices.
-                 *
-                 * Never trust a subtotal supplied by
-                 * the frontend.
-                 */
-                BigDecimal subtotal = BigDecimal.ZERO;
+            Product product =
+                    variant.getProduct();
 
-                /*
-                 * Validate products and inventory,
-                 * recalculate prices and reserve stock.
-                 */
-                for (CartItem cartItem : cartItems) {
+            if (!variant.isActive()
+                    || !product.isActive()) {
 
-                        ProductVariant variant = cartItem.getVariant();
+                throw new IllegalStateException(
+                        "A product in the cart is no longer available."
+                );
+            }
 
-                        Product product = variant.getProduct();
+            Inventory inventory =
+                    inventoryRepository
+                            .findByVariantIdForUpdate(
+                                    variant.getId()
+                            )
+                            .orElseThrow(
+                                    () ->
+                                            new InsufficientStockException(
+                                                    variant.getSku(),
+                                                    cartItem.getQuantity(),
+                                                    0
+                                            )
+                            );
 
-                        if (!variant.isActive()
-                                        || !product.isActive()) {
+            int available =
+                    inventory.getAvailableQuantity();
 
-                                throw new IllegalStateException(
-                                                "A product in the cart is no longer available.");
-                        }
+            if (cartItem.getQuantity()
+                    > available) {
 
-                        Inventory inventory = inventoryRepository
-                                        .findByVariantIdForUpdate(
-                                                        variant.getId())
-                                        .orElseThrow(
-                                                        () -> new InsufficientStockException(
-                                                                        variant.getSku(),
-                                                                        cartItem.getQuantity(),
-                                                                        0));
+                throw new InsufficientStockException(
+                        variant.getSku(),
+                        cartItem.getQuantity(),
+                        available
+                );
+            }
 
-                        int available = inventory
-                                        .getAvailableQuantity();
+            BigDecimal unitPrice =
+                    variant.getPrice() != null
+                            ? variant.getPrice()
+                            : product.getBasePrice();
 
-                        if (cartItem.getQuantity() > available) {
+            subtotal =
+                    subtotal.add(
+                            unitPrice.multiply(
+                                    BigDecimal.valueOf(
+                                            cartItem.getQuantity()
+                                    )
+                            )
+                    );
 
-                                throw new InsufficientStockException(
-                                                variant.getSku(),
-                                                cartItem.getQuantity(),
-                                                available);
-                        }
+            inventory.reserve(
+                    cartItem.getQuantity()
+            );
+        }
 
-                        BigDecimal unitPrice = variant.getPrice() != null
-                                        ? variant.getPrice()
-                                        : product.getBasePrice();
-
-                        BigDecimal lineTotal = unitPrice.multiply(
-                                        BigDecimal.valueOf(
-                                                        cartItem.getQuantity()));
-
-                        subtotal = subtotal.add(
-                                        lineTotal);
-
-                        /*
-                         * Inventory is reserved here.
-                         *
-                         * Because checkout is transactional,
-                         * if promotion validation or order
-                         * creation later fails, this reservation
-                         * is rolled back.
-                         */
-                        inventory.reserve(
-                                        cartItem.getQuantity());
-                }
-
-                /*
-                 * Apply the promotion against the
-                 * authoritative server-calculated subtotal.
-                 *
-                 * apply(...) returns null when no promotion
-                 * code was supplied.
-                 */
-                AppliedPromotion appliedPromotion = promotionCheckoutService.apply(
+        /*
+         * =========================================================
+         * PROMOTION
+         * =========================================================
+         *
+         * A null/blank code produces no promotion.
+         *
+         * For a supplied code the promotion service:
+         *
+         * - locks the promotion
+         * - validates applicability
+         * - validates usage limits
+         * - calculates the discount
+         */
+        AppliedPromotion appliedPromotion =
+                promotionCheckoutService
+                        .apply(
                                 request.promotionCode(),
                                 user.getId(),
-                                subtotal);
+                                subtotal
+                        );
 
-                String promotionCode = appliedPromotion == null
-                                ? null
-                                : appliedPromotion.code();
+        String promotionCode =
+                appliedPromotion == null
+                        ? null
+                        : appliedPromotion
+                                .promotion()
+                                .getCode();
 
-                BigDecimal discountAmount = appliedPromotion == null
-                                ? BigDecimal.ZERO
-                                : appliedPromotion
-                                                .discountAmount();
+        BigDecimal discountAmount =
+                appliedPromotion == null
+                        ? BigDecimal.ZERO
+                        : appliedPromotion
+                                .discountAmount();
 
-                String orderNumber = generateOrderNumber();
+        /*
+         * =========================================================
+         * ORDER
+         * =========================================================
+         */
 
-                /*
-                 * Create the order using the final
-                 * server-calculated promotion values.
-                 */
-                Order order = new Order(
-                                user,
+        String orderNumber =
+                generateOrderNumber();
 
-                                orderNumber,
+        Order order =
+                new Order(
+                        user,
+                        orderNumber,
+                        subtotal,
+                        SHIPPING_FEE,
+                        promotionCode,
+                        discountAmount,
+                        "ZAR",
 
-                                subtotal,
+                        request
+                                .firstName()
+                                .trim(),
 
-                                SHIPPING_FEE,
+                        request
+                                .lastName()
+                                .trim(),
 
-                                promotionCode,
+                        request
+                                .phone()
+                                .trim(),
 
-                                discountAmount,
+                        request
+                                .addressLine1()
+                                .trim(),
 
-                                "ZAR",
+                        normalizeNullable(
+                                request.addressLine2()
+                        ),
 
-                                request
-                                                .firstName()
-                                                .trim(),
+                        request
+                                .city()
+                                .trim(),
 
-                                request
-                                                .lastName()
-                                                .trim(),
+                        request
+                                .province()
+                                .trim(),
 
-                                request
-                                                .phone()
-                                                .trim(),
+                        request
+                                .postalCode()
+                                .trim(),
 
-                                request
-                                                .addressLine1()
-                                                .trim(),
+                        request
+                                .country()
+                                .trim()
+                                .toUpperCase(
+                                        Locale.ROOT
+                                ),
 
-                                normalizeNullable(
-                                                request.addressLine2()),
+                        normalizedIdempotencyKey
+                );
 
-                                request
-                                                .city()
-                                                .trim(),
+        /*
+         * =========================================================
+         * ORDER ITEM SNAPSHOT
+         * =========================================================
+         */
 
-                                request
-                                                .province()
-                                                .trim(),
+        for (CartItem cartItem : cartItems) {
 
-                                request
-                                                .postalCode()
-                                                .trim(),
+            ProductVariant variant =
+                    cartItem.getVariant();
 
-                                request
-                                                .country()
-                                                .trim()
-                                                .toUpperCase(
-                                                                Locale.ROOT),
+            Product product =
+                    variant.getProduct();
 
-                                idempotencyKey);
+            BigDecimal unitPrice =
+                    variant.getPrice() != null
+                            ? variant.getPrice()
+                            : product.getBasePrice();
 
-                /*
-                 * Snapshot every cart item into
-                 * the order.
-                 */
-                for (CartItem cartItem : cartItems) {
+            OrderItem orderItem =
+                    new OrderItem(
+                            order,
+                            variant,
+                            product.getName(),
+                            product.getSlug(),
+                            variant.getSku(),
+                            variant.getColour(),
+                            variant.getSize(),
+                            cartItem.getQuantity(),
+                            unitPrice
+                    );
 
-                        ProductVariant variant = cartItem.getVariant();
-
-                        Product product = variant.getProduct();
-
-                        BigDecimal unitPrice = variant.getPrice() != null
-                                        ? variant.getPrice()
-                                        : product.getBasePrice();
-
-                        OrderItem orderItem = new OrderItem(
-                                        order,
-
-                                        variant,
-
-                                        product.getName(),
-
-                                        product.getSlug(),
-
-                                        variant.getSku(),
-
-                                        variant.getColour(),
-
-                                        variant.getSize(),
-
-                                        cartItem.getQuantity(),
-
-                                        unitPrice);
-
-                        order.addItem(
-                                        orderItem);
-                }
-
-                /*
-                 * Persist the order and its items.
-                 */
-                Order savedOrder = orderRepository.save(
-                                order);
-
-                /*
-                 * A promotion is reserved only after
-                 * the order has successfully been created.
-                 *
-                 * RESERVED does not yet mean the promotion
-                 * has been redeemed.
-                 *
-                 * Payment success will later change:
-                 *
-                 * RESERVED -> REDEEMED
-                 *
-                 * cancellation/payment failure:
-                 *
-                 * RESERVED -> RELEASED
-                 */
-                if (appliedPromotion != null) {
-
-                        PromotionRedemption redemption = new PromotionRedemption(
-                                        appliedPromotion
-                                                        .promotion(),
-
-                                        savedOrder,
-
-                                        user,
-
-                                        appliedPromotion
-                                                        .discountAmount());
-
-                        promotionRedemptionRepository
-                                        .save(
-                                                        redemption);
-                }
-
-                /*
-                 * Stock is already reserved and the
-                 * order now owns the purchase intent.
-                 *
-                 * The cart can safely be cleared.
-                 */
-                cart.clear();
-
-                return toResponse(
-                                savedOrder);
+            order.addItem(
+                    orderItem
+            );
         }
 
-        private String generateOrderNumber() {
+        /*
+         * Persist the order before creating the
+         * promotion redemption because the
+         * redemption belongs to this order.
+         */
+        Order savedOrder =
+                orderRepository.save(
+                        order
+                );
 
-                return "SCO-"
-                                + UUID.randomUUID()
-                                                .toString()
-                                                .replace(
-                                                                "-",
-                                                                "")
-                                                .substring(
-                                                                0,
-                                                                16)
-                                                .toUpperCase(
-                                                                Locale.ROOT);
+        /*
+         * =========================================================
+         * PROMOTION RESERVATION
+         * =========================================================
+         *
+         * A promotional checkout owns one
+         * PromotionRedemption in RESERVED state.
+         *
+         * Later:
+         *
+         * payment success:
+         * RESERVED -> REDEEMED
+         *
+         * payment failure / cancellation:
+         * RESERVED -> RELEASED
+         */
+        if (appliedPromotion != null) {
+
+            PromotionRedemption redemption =
+                    new PromotionRedemption(
+                            appliedPromotion
+                                    .promotion(),
+                            savedOrder,
+                            user,
+                            appliedPromotion
+                                    .discountAmount()
+                    );
+
+            promotionRedemptionRepository
+                    .save(
+                            redemption
+                    );
         }
 
-        private String normalizeNullable(
-                        String value) {
+        /*
+         * Stock is already reserved and the
+         * newly-created order now owns the
+         * purchase intent.
+         */
+        cart.clear();
 
-                if (value == null) {
-                        return null;
-                }
+        return toResponse(
+                savedOrder
+        );
+    }
 
-                String trimmed = value.trim();
+    private String generateOrderNumber() {
 
-                return trimmed.isEmpty()
-                                ? null
-                                : trimmed;
+        return "SCO-"
+                + UUID.randomUUID()
+                .toString()
+                .replace(
+                        "-",
+                        ""
+                )
+                .substring(
+                        0,
+                        16
+                )
+                .toUpperCase(
+                        Locale.ROOT
+                );
+    }
+
+    private String normalizeNullable(
+            String value
+    ) {
+
+        if (value == null) {
+
+            return null;
         }
 
-        private OrderResponse toResponse(
-                        Order order) {
+        String trimmed =
+                value.trim();
 
-                List<OrderItemResponse> items = order.getItems()
-                                .stream()
-                                .map(
-                                                item -> new OrderItemResponse(
-                                                                item.getProductName(),
-                                                                item.getSku(),
-                                                                item.getColour(),
-                                                                item.getSize(),
-                                                                item.getQuantity(),
-                                                                item.getUnitPrice(),
-                                                                item.getLineTotal()))
-                                .toList();
+        return trimmed.isEmpty()
+                ? null
+                : trimmed;
+    }
 
-                return new OrderResponse(
-                                order.getId(),
+    private OrderResponse toResponse(
+            Order order
+    ) {
 
-                                order.getOrderNumber(),
+        List<OrderItemResponse> items =
+                order
+                        .getItems()
+                        .stream()
+                        .map(
+                                item ->
+                                        new OrderItemResponse(
+                                                item.getProductName(),
+                                                item.getSku(),
+                                                item.getColour(),
+                                                item.getSize(),
+                                                item.getQuantity(),
+                                                item.getUnitPrice(),
+                                                item.getLineTotal()
+                                        )
+                        )
+                        .toList();
 
-                                order.getStatus(),
-
-                                items,
-
-                                order.getSubtotal(),
-
-                                order.getShippingFee(),
-
-                                order.getPromotionCode(),
-
-                                order.getDiscountAmount(),
-
-                                order.getTotalAmount(),
-
-                                order.getCurrency(),
-
-                                order.getCreatedAt());
-        }
+        return new OrderResponse(
+                order.getId(),
+                order.getOrderNumber(),
+                order.getStatus(),
+                items,
+                order.getSubtotal(),
+                order.getShippingFee(),
+                order.getPromotionCode(),
+                order.getDiscountAmount(),
+                order.getTotalAmount(),
+                order.getCurrency(),
+                order.getCreatedAt()
+        );
+    }
 }

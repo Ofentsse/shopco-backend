@@ -30,14 +30,12 @@ public class RefreshTokenService {
     private final long refreshTokenDays;
 
     public RefreshTokenService(
-            RefreshTokenRepository
-                    refreshTokenRepository,
+            RefreshTokenRepository refreshTokenRepository,
 
-            @Value(
-                "${security.refresh-token.days}"
-            )
+            @Value("${security.refresh-token.days}")
             long refreshTokenDays
     ) {
+
         this.refreshTokenRepository =
                 refreshTokenRepository;
 
@@ -45,12 +43,19 @@ public class RefreshTokenService {
                 refreshTokenDays;
     }
 
+    /*
+     * =========================================================
+     * ISSUE NEW TOKEN FAMILY
+     * =========================================================
+     */
+
     @Transactional
     public IssuedRefreshToken issue(
             User user
     ) {
 
-        UUID familyId = UUID.randomUUID();
+        UUID familyId =
+                UUID.randomUUID();
 
         return createToken(
                 user,
@@ -58,17 +63,83 @@ public class RefreshTokenService {
         );
     }
 
-    @Transactional(noRollbackFor = InvalidRefreshTokenException.class)
+    /*
+     * =========================================================
+     * ROTATE REFRESH TOKEN
+     * =========================================================
+     *
+     * Rotation contract:
+     *
+     * current token
+     *      ↓
+     * database row locked
+     *      ↓
+     * verify active / not expired
+     *      ↓
+     * create replacement
+     *      ↓
+     * revoke current token
+     *
+     *
+     * Concurrent use of the SAME token:
+     *
+     * Request A
+     *      ↓
+     * gets PESSIMISTIC_WRITE lock
+     *      ↓
+     * creates replacement
+     *      ↓
+     * revokes original
+     *      ↓
+     * commits
+     *
+     * Request B
+     *      ↓
+     * waits
+     *      ↓
+     * gets row after A commits
+     *      ↓
+     * sees original is revoked
+     *      ↓
+     * reuse detected
+     *      ↓
+     * entire family revoked
+     *      ↓
+     * request rejected
+     * =========================================================
+     */
+
+    @Transactional(
+            noRollbackFor =
+                    InvalidRefreshTokenException.class
+    )
     public IssuedRefreshToken rotate(
             String rawToken
     ) {
 
-        String currentHash =
-                hash(rawToken);
+        if (rawToken == null
+                || rawToken.isBlank()) {
 
+            throw new InvalidRefreshTokenException();
+        }
+
+        String currentHash =
+                hash(
+                        rawToken
+                );
+
+        /*
+         * CRITICAL:
+         *
+         * This must be a PESSIMISTIC_WRITE lookup.
+         *
+         * An ordinary SELECT would allow two
+         * concurrent rotations to both observe the
+         * token as valid.
+         */
         RefreshToken existing =
                 refreshTokenRepository
-                        .findByTokenHash(
+                        .findByTokenHashForUpdate(
                                 currentHash
                         )
                         .orElseThrow(
@@ -76,9 +147,21 @@ public class RefreshTokenService {
                         );
 
         /*
-         * Reuse detection:
-         * a previously revoked token has been
-         * presented again.
+         * =========================================================
+         * TOKEN REUSE DETECTION
+         * =========================================================
+         *
+         * A revoked refresh token has already been
+         * consumed.
+         *
+         * Presenting it again indicates:
+         *
+         * - duplicated request
+         * - replay
+         * - stolen refresh token
+         * - concurrent reuse
+         *
+         * Revoke the entire token family.
          */
         if (existing.isRevoked()) {
 
@@ -91,6 +174,12 @@ public class RefreshTokenService {
             throw new InvalidRefreshTokenException();
         }
 
+        /*
+         * =========================================================
+         * EXPIRATION
+         * =========================================================
+         */
+
         if (existing.isExpired()) {
 
             existing.revoke();
@@ -98,37 +187,77 @@ public class RefreshTokenService {
             throw new InvalidRefreshTokenException();
         }
 
+        /*
+         * =========================================================
+         * CREATE REPLACEMENT
+         * =========================================================
+         *
+         * The new token remains in the same family.
+         */
         IssuedRefreshToken replacement =
                 createToken(
                         existing.getUser(),
                         existing.getFamilyId()
                 );
 
+        /*
+         * =========================================================
+         * REVOKE CURRENT TOKEN
+         * =========================================================
+         *
+         * Store the replacement token hash so the
+         * rotation chain is traceable internally.
+         */
         existing.revoke(
-                hash(replacement.rawToken())
+                hash(
+                        replacement.rawToken()
+                )
         );
 
         return replacement;
     }
+
+    /*
+     * =========================================================
+     * LOGOUT / FAMILY REVOCATION
+     * =========================================================
+     */
 
     @Transactional
     public void revokeFamily(
             String rawToken
     ) {
 
+        if (rawToken == null
+                || rawToken.isBlank()) {
+
+            return;
+        }
+
         String tokenHash =
-                hash(rawToken);
+                hash(
+                        rawToken
+                );
 
         refreshTokenRepository
-                .findByTokenHash(tokenHash)
-                .ifPresent(token ->
-                        refreshTokenRepository
-                                .revokeFamily(
-                                        token.getFamilyId(),
-                                        Instant.now()
-                                )
+                .findByTokenHash(
+                        tokenHash
+                )
+                .ifPresent(
+                        token ->
+                                refreshTokenRepository
+                                        .revokeFamily(
+                                                token.getFamilyId(),
+                                                Instant.now()
+                                        )
                 );
     }
+
+    /*
+     * =========================================================
+     * CREATE TOKEN
+     * =========================================================
+     */
 
     private IssuedRefreshToken createToken(
             User user,
@@ -139,14 +268,17 @@ public class RefreshTokenService {
                 generateSecureToken();
 
         String tokenHash =
-                hash(rawToken);
+                hash(
+                        rawToken
+                );
 
         Instant expiresAt =
-                Instant.now().plus(
-                        Duration.ofDays(
-                                refreshTokenDays
-                        )
-                );
+                Instant.now()
+                        .plus(
+                                Duration.ofDays(
+                                        refreshTokenDays
+                                )
+                        );
 
         RefreshToken refreshToken =
                 new RefreshToken(
@@ -156,9 +288,10 @@ public class RefreshTokenService {
                         expiresAt
                 );
 
-        refreshTokenRepository.save(
-                refreshToken
-        );
+        refreshTokenRepository
+                .save(
+                        refreshToken
+                );
 
         return new IssuedRefreshToken(
                 rawToken,
@@ -167,18 +300,39 @@ public class RefreshTokenService {
         );
     }
 
+    /*
+     * =========================================================
+     * SECURE TOKEN GENERATION
+     * =========================================================
+     */
+
     private String generateSecureToken() {
 
-        byte[] bytes = new byte[32];
+        byte[] bytes =
+                new byte[32];
 
-        secureRandom.nextBytes(bytes);
+        secureRandom.nextBytes(
+                bytes
+        );
 
         return Base64
                 .getUrlEncoder()
                 .withoutPadding()
-                .encodeToString(bytes);
+                .encodeToString(
+                        bytes
+                );
     }
 
+    /*
+     * =========================================================
+     * TOKEN HASHING
+     * =========================================================
+     *
+     * Only SHA-256 hashes are persisted.
+     *
+     * The raw refresh token exists only on the
+     * client side.
+     */
     private String hash(
             String value
     ) {
@@ -199,7 +353,9 @@ public class RefreshTokenService {
 
             return HexFormat
                     .of()
-                    .formatHex(hash);
+                    .formatHex(
+                            hash
+                    );
 
         } catch (
                 NoSuchAlgorithmException exception

@@ -17,10 +17,12 @@ import com.shopco.shared.exception.InvalidOrderStateException;
 import com.shopco.shared.exception.OrderNotFoundException;
 import com.shopco.shared.exception.PaymentAmountMismatchException;
 import com.shopco.shared.exception.PaymentEventConflictException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -28,469 +30,605 @@ import java.util.Locale;
 @Service
 public class PaymentLifecycleService {
 
-        private final OrderRepository orderRepository;
+    private final OrderRepository orderRepository;
 
-        private final PaymentEventRepository paymentEventRepository;
+    private final PaymentEventRepository
+            paymentEventRepository;
 
-        private final InventoryRepository inventoryRepository;
+    private final InventoryRepository
+            inventoryRepository;
 
-        private final PromotionRedemptionLifecycleService promotionRedemptionLifecycleService;
+    private final PromotionRedemptionLifecycleService
+            promotionRedemptionLifecycleService;
 
-        public PaymentLifecycleService(
-                        OrderRepository orderRepository,
-                        PaymentEventRepository paymentEventRepository,
-                        InventoryRepository inventoryRepository,
-                        PromotionRedemptionLifecycleService promotionRedemptionLifecycleService) {
+    public PaymentLifecycleService(
+            OrderRepository orderRepository,
+            PaymentEventRepository paymentEventRepository,
+            InventoryRepository inventoryRepository,
+            PromotionRedemptionLifecycleService
+                    promotionRedemptionLifecycleService
+    ) {
 
-                this.orderRepository = orderRepository;
+        this.orderRepository =
+                orderRepository;
 
-                this.paymentEventRepository = paymentEventRepository;
+        this.paymentEventRepository =
+                paymentEventRepository;
 
-                this.inventoryRepository = inventoryRepository;
+        this.inventoryRepository =
+                inventoryRepository;
 
-                this.promotionRedemptionLifecycleService = promotionRedemptionLifecycleService;
+        this.promotionRedemptionLifecycleService =
+                promotionRedemptionLifecycleService;
+    }
+
+    /*
+     * =========================================================
+     * PAYMENT SUCCESS
+     * =========================================================
+     */
+    @Transactional
+    public OrderStatusResponse paymentSucceeded(
+            String orderNumber,
+            PaymentSuccessRequest request
+    ) {
+
+        if (request == null) {
+
+            throw new PaymentAmountMismatchException();
         }
 
+        Order order =
+                findOrderForUpdate(
+                        orderNumber
+                );
+
+        String provider =
+                normalizeProvider(
+                        request.provider()
+                );
+
+        String eventId =
+                normalizeEventId(
+                        request.eventId()
+                );
+
+        String currency =
+                normalizeCurrency(
+                        request.currency()
+                );
+
+        BigDecimal amount =
+                normalizeAmount(
+                        request.amount()
+                );
+
         /*
-         * =========================================================
-         * PAYMENT SUCCESS
-         * =========================================================
+         * PayFast retries use the same
+         * pf_payment_id.
+         *
+         * Same provider + event + order:
+         * harmless retry.
+         *
+         * Same provider + event but different
+         * order:
+         * payment-event conflict.
          */
-        @Transactional
-        public OrderStatusResponse paymentSucceeded(
-                        String orderNumber,
-                        PaymentSuccessRequest request) {
-
-                Order order = findOrderForUpdate(
-                                orderNumber);
-
-                String provider = normalizeProvider(
-                                request.provider());
-
-                String eventId = normalizeEventId(
-                                request.eventId());
-
-                /*
-                 * Provider event IDs are idempotency keys.
-                 *
-                 * A duplicate event for the same order is safe.
-                 * The same provider/event ID against another
-                 * order is a conflict.
-                 */
-                PaymentEvent existingEvent = paymentEventRepository
-                                .findByProviderAndProviderEventId(
-                                                provider,
-                                                eventId)
-                                .orElse(null);
-
-                if (existingEvent != null) {
-
-                        if (!existingEvent
-                                        .getOrder()
-                                        .getId()
-                                        .equals(
-                                                        order.getId())) {
-
-                                throw new PaymentEventConflictException();
-                        }
-
-                        return toResponse(
-                                        order);
-                }
-
-                /*
-                 * Never trust the payment provider amount
-                 * blindly.
-                 *
-                 * It must exactly match the final server-side
-                 * order total, which now already includes any
-                 * promotion discount.
-                 */
-                validatePayment(
-                                order,
-                                request.amount(),
-                                request.currency());
-
-                /*
-                 * The order may already have been marked paid
-                 * by another valid provider event.
-                 *
-                 * Do not commit inventory twice.
-                 *
-                 * We still record this previously unseen event.
-                 */
-                if (order.getStatus() == OrderStatus.PAID) {
-
-                        saveEvent(
-                                        order,
-                                        provider,
-                                        eventId,
-                                        PaymentEventType.PAYMENT_SUCCEEDED,
-                                        request.amount(),
-                                        normalizeCurrency(
-                                                        request.currency()));
-
-                        /*
-                         * Idempotent at promotion level too.
-                         */
-                        promotionRedemptionLifecycleService
-                                        .redeem(
-                                                        order);
-
-                        return toResponse(
-                                        order);
-                }
-
-                if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
-
-                        throw new InvalidOrderStateException(
-                                        "Only pending-payment orders can be marked as paid.");
-                }
-
-                /*
-                 * Lock inventory in deterministic order
-                 * before finalizing reservations.
-                 */
-                List<OrderItem> items = order.getItems()
-                                .stream()
-                                .sorted(
-                                                Comparator.comparing(
-                                                                item -> item
-                                                                                .getVariant()
-                                                                                .getId()
-                                                                                .toString()))
-                                .toList();
-
-                for (OrderItem item : items) {
-
-                        Inventory inventory = inventoryRepository
-                                        .findByVariantIdForUpdate(
-                                                        item
-                                                                        .getVariant()
-                                                                        .getId())
-                                        .orElseThrow(
-                                                        () -> new IllegalStateException(
-                                                                        "Inventory record is missing for ordered variant."));
-
-                        /*
-                         * Reserved inventory now becomes an
-                         * actual completed sale.
-                         */
-                        inventory.commitReservation(
-                                        item.getQuantity());
-                }
-
-                /*
-                 * PENDING_PAYMENT -> PAID
-                 */
-                order.markPaid();
-
-                /*
-                 * Promotion:
-                 *
-                 * RESERVED -> REDEEMED
-                 */
-                promotionRedemptionLifecycleService
-                                .redeem(
-                                                order);
-
-                saveEvent(
-                                order,
+        PaymentEvent existingEvent =
+                paymentEventRepository
+                        .findByProviderAndProviderEventId(
                                 provider,
-                                eventId,
-                                PaymentEventType.PAYMENT_SUCCEEDED,
-                                request.amount(),
-                                normalizeCurrency(
-                                                request.currency()));
+                                eventId
+                        )
+                        .orElse(null);
 
-                return toResponse(
-                                order);
+        if (existingEvent != null) {
+
+            if (!existingEvent
+                    .getOrder()
+                    .getId()
+                    .equals(
+                            order.getId()
+                    )) {
+
+                throw new PaymentEventConflictException();
+            }
+
+            return toResponse(
+                    order
+            );
         }
 
         /*
-         * =========================================================
-         * PAYMENT FAILURE
-         * =========================================================
+         * Exact server-side amount and currency
+         * validation.
          */
-        @Transactional
-        public OrderStatusResponse paymentFailed(
-                        String orderNumber,
-                        PaymentFailureRequest request) {
+        validatePayment(
+                order,
+                amount,
+                currency
+        );
 
-                Order order = findOrderForUpdate(
-                                orderNumber);
+        /*
+         * A PAID order receiving another,
+         * previously unseen provider event ID is
+         * NOT a normal retry.
+         *
+         * It may represent a duplicate charge and
+         * should be investigated rather than being
+         * silently accepted.
+         */
+        if (order.getStatus()
+                == OrderStatus.PAID) {
 
-                String provider = normalizeProvider(
-                                request.provider());
+            throw new PaymentEventConflictException();
+        }
 
-                String eventId = normalizeEventId(
-                                request.eventId());
+        /*
+         * CANCELLED, PAYMENT_FAILED, etc. may not
+         * be revived by a late PayFast COMPLETE.
+         */
+        if (order.getStatus()
+                != OrderStatus.PENDING_PAYMENT) {
 
-                PaymentEvent existingEvent = paymentEventRepository
-                                .findByProviderAndProviderEventId(
-                                                provider,
-                                                eventId)
-                                .orElse(null);
+            throw new InvalidOrderStateException(
+                    "Only pending-payment orders can be marked as paid."
+            );
+        }
 
-                if (existingEvent != null) {
+        /*
+         * Claim the provider event before changing
+         * stock.
+         *
+         * V9 already has:
+         *
+         * UNIQUE(provider, provider_event_id)
+         *
+         * saveAndFlush() forces that constraint
+         * check before stock settlement.
+         *
+         * Any later failure still rolls the whole
+         * transaction back.
+         */
+        saveEvent(
+                order,
+                provider,
+                eventId,
+                PaymentEventType.PAYMENT_SUCCEEDED,
+                amount,
+                currency
+        );
 
-                        if (!existingEvent
-                                        .getOrder()
-                                        .getId()
-                                        .equals(
-                                                        order.getId())) {
+        /*
+         * Deterministic inventory locking order.
+         */
+        List<OrderItem> items =
+                order
+                        .getItems()
+                        .stream()
+                        .sorted(
+                                Comparator.comparing(
+                                        item ->
+                                                item
+                                                        .getVariant()
+                                                        .getId()
+                                                        .toString()
+                                )
+                        )
+                        .toList();
 
-                                throw new PaymentEventConflictException();
-                        }
+        for (OrderItem item : items) {
 
-                        return toResponse(
-                                        order);
-                }
+            Inventory inventory =
+                    inventoryRepository
+                            .findByVariantIdForUpdate(
+                                    item
+                                            .getVariant()
+                                            .getId()
+                            )
+                            .orElseThrow(
+                                    () ->
+                                            new IllegalStateException(
+                                                    "Inventory record is missing for ordered variant."
+                                            )
+                            );
 
-                /*
-                 * A previous failure already released
-                 * inventory and the coupon.
-                 *
-                 * A cancelled order has also already had
-                 * its reservation released.
-                 *
-                 * Record the provider event, but do not
-                 * release anything twice.
-                 */
-                if (order.getStatus() == OrderStatus.PAYMENT_FAILED
-                                || order.getStatus() == OrderStatus.CANCELLED) {
+            /*
+             * Reserved stock becomes sold stock.
+             */
+            inventory.commitReservation(
+                    item.getQuantity()
+            );
+        }
 
-                        saveEvent(
-                                        order,
-                                        provider,
-                                        eventId,
-                                        PaymentEventType.PAYMENT_FAILED,
-                                        null,
-                                        null);
+        /*
+         * PENDING_PAYMENT -> PAID
+         */
+        order.markPaid();
 
-                        return toResponse(
-                                        order);
-                }
+        /*
+         * RESERVED promotion -> REDEEMED
+         */
+        promotionRedemptionLifecycleService
+                .redeem(
+                        order
+                );
 
-                if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
+        return toResponse(
+                order
+        );
+    }
 
-                        throw new InvalidOrderStateException(
-                                        "Only pending-payment orders can fail payment.");
-                }
+    /*
+     * =========================================================
+     * PAYMENT FAILURE
+     * =========================================================
+     */
+    @Transactional
+    public OrderStatusResponse paymentFailed(
+            String orderNumber,
+            PaymentFailureRequest request
+    ) {
 
-                /*
-                 * Release inventory reservations in a
-                 * deterministic locking order.
-                 */
-                List<OrderItem> items = order.getItems()
-                                .stream()
-                                .sorted(
-                                                Comparator.comparing(
-                                                                item -> item
-                                                                                .getVariant()
-                                                                                .getId()
-                                                                                .toString()))
-                                .toList();
+        Order order =
+                findOrderForUpdate(
+                        orderNumber
+                );
 
-                for (OrderItem item : items) {
+        String provider =
+                normalizeProvider(
+                        request.provider()
+                );
 
-                        Inventory inventory = inventoryRepository
-                                        .findByVariantIdForUpdate(
-                                                        item
-                                                                        .getVariant()
-                                                                        .getId())
-                                        .orElseThrow(
-                                                        () -> new IllegalStateException(
-                                                                        "Inventory record is missing for ordered variant."));
+        String eventId =
+                normalizeEventId(
+                        request.eventId()
+                );
 
-                        inventory.release(
-                                        item.getQuantity());
-                }
-
-                /*
-                 * PENDING_PAYMENT -> PAYMENT_FAILED
-                 */
-                order.markPaymentFailed();
-
-                /*
-                 * Promotion:
-                 *
-                 * RESERVED -> RELEASED
-                 */
-                promotionRedemptionLifecycleService
-                                .release(
-                                                order);
-
-                saveEvent(
-                                order,
+        PaymentEvent existingEvent =
+                paymentEventRepository
+                        .findByProviderAndProviderEventId(
                                 provider,
-                                eventId,
-                                PaymentEventType.PAYMENT_FAILED,
-                                null,
-                                null);
+                                eventId
+                        )
+                        .orElse(null);
 
-                return toResponse(
-                                order);
+        if (existingEvent != null) {
+
+            if (!existingEvent
+                    .getOrder()
+                    .getId()
+                    .equals(
+                            order.getId()
+                    )) {
+
+                throw new PaymentEventConflictException();
+            }
+
+            return toResponse(
+                    order
+            );
         }
 
         /*
-         * =========================================================
-         * ORDER LOOKUP WITH PESSIMISTIC LOCK
-         * =========================================================
+         * Already failed/cancelled means stock and
+         * promotion reservations were previously
+         * released.
+         *
+         * Record this new provider event, but do
+         * not release resources twice.
          */
-        private Order findOrderForUpdate(
-                        String orderNumber) {
+        if (order.getStatus()
+                == OrderStatus.PAYMENT_FAILED
+                || order.getStatus()
+                == OrderStatus.CANCELLED) {
 
-                if (orderNumber == null
-                                || orderNumber.isBlank()) {
+            saveEvent(
+                    order,
+                    provider,
+                    eventId,
+                    PaymentEventType.PAYMENT_FAILED,
+                    null,
+                    null
+            );
 
-                        throw new OrderNotFoundException(
-                                        "");
-                }
+            return toResponse(
+                    order
+            );
+        }
 
-                String normalized = orderNumber.trim();
+        if (order.getStatus()
+                != OrderStatus.PENDING_PAYMENT) {
 
-                return orderRepository
-                                .findByOrderNumberForUpdate(
-                                                normalized)
-                                .orElseThrow(
-                                                () -> new OrderNotFoundException(
-                                                                normalized));
+            throw new InvalidOrderStateException(
+                    "Only pending-payment orders can fail payment."
+            );
         }
 
         /*
-         * =========================================================
-         * PAYMENT AMOUNT + CURRENCY VALIDATION
-         * =========================================================
+         * Claim the event first.
          */
-        private void validatePayment(
-                        Order order,
-                        BigDecimal amount,
-                        String currency) {
+        saveEvent(
+                order,
+                provider,
+                eventId,
+                PaymentEventType.PAYMENT_FAILED,
+                null,
+                null
+        );
 
-                if (amount == null
-                                || currency == null
-                                || currency.isBlank()) {
+        List<OrderItem> items =
+                order
+                        .getItems()
+                        .stream()
+                        .sorted(
+                                Comparator.comparing(
+                                        item ->
+                                                item
+                                                        .getVariant()
+                                                        .getId()
+                                                        .toString()
+                                )
+                        )
+                        .toList();
 
-                        throw new PaymentAmountMismatchException();
-                }
+        for (OrderItem item : items) {
 
-                String normalizedCurrency = normalizeCurrency(
-                                currency);
+            Inventory inventory =
+                    inventoryRepository
+                            .findByVariantIdForUpdate(
+                                    item
+                                            .getVariant()
+                                            .getId()
+                            )
+                            .orElseThrow(
+                                    () ->
+                                            new IllegalStateException(
+                                                    "Inventory record is missing for ordered variant."
+                                            )
+                            );
 
-                boolean amountMatches = order
-                                .getTotalAmount()
-                                .compareTo(
-                                                amount) == 0;
-
-                boolean currencyMatches = order
-                                .getCurrency()
-                                .equalsIgnoreCase(
-                                                normalizedCurrency);
-
-                if (!amountMatches
-                                || !currencyMatches) {
-
-                        throw new PaymentAmountMismatchException();
-                }
+            inventory.release(
+                    item.getQuantity()
+            );
         }
+
+        order.markPaymentFailed();
 
         /*
-         * =========================================================
-         * EVENT PERSISTENCE
-         * =========================================================
+         * RESERVED promotion -> RELEASED
          */
-        private void saveEvent(
-                        Order order,
-                        String provider,
-                        String providerEventId,
-                        PaymentEventType eventType,
-                        BigDecimal amount,
-                        String currency) {
+        promotionRedemptionLifecycleService
+                .release(
+                        order
+                );
 
-                PaymentEvent event = new PaymentEvent(
-                                order,
-                                provider,
-                                providerEventId,
-                                eventType,
-                                amount,
-                                currency);
+        return toResponse(
+                order
+        );
+    }
 
-                paymentEventRepository.save(
-                                event);
+    /*
+     * =========================================================
+     * ORDER LOOKUP
+     * =========================================================
+     */
+    private Order findOrderForUpdate(
+            String orderNumber
+    ) {
+
+        if (orderNumber == null
+                || orderNumber.isBlank()) {
+
+            throw new OrderNotFoundException(
+                    ""
+            );
         }
 
-        /*
-         * =========================================================
-         * PROVIDER NORMALIZATION
-         * =========================================================
-         */
-        private String normalizeProvider(
-                        String provider) {
+        String normalized =
+                orderNumber.trim();
 
-                if (provider == null
-                                || provider.isBlank()) {
+        return orderRepository
+                .findByOrderNumberForUpdate(
+                        normalized
+                )
+                .orElseThrow(
+                        () ->
+                                new OrderNotFoundException(
+                                        normalized
+                                )
+                );
+    }
 
-                        throw new IllegalArgumentException(
-                                        "Payment provider is required.");
-                }
+    /*
+     * =========================================================
+     * PAYMENT VALIDATION
+     * =========================================================
+     */
+    private void validatePayment(
+            Order order,
+            BigDecimal amount,
+            String currency
+    ) {
 
-                return provider
-                                .trim()
-                                .toLowerCase(
-                                                Locale.ROOT);
+        boolean amountMatches =
+                order
+                        .getTotalAmount()
+                        .compareTo(
+                                amount
+                        ) == 0;
+
+        boolean currencyMatches =
+                order
+                        .getCurrency()
+                        .equalsIgnoreCase(
+                                currency
+                        );
+
+        if (!amountMatches
+                || !currencyMatches) {
+
+            throw new PaymentAmountMismatchException();
+        }
+    }
+
+    private BigDecimal normalizeAmount(
+            BigDecimal amount
+    ) {
+
+        if (amount == null
+                || amount.signum() < 0) {
+
+            throw new PaymentAmountMismatchException();
         }
 
-        /*
-         * =========================================================
-         * PROVIDER EVENT ID NORMALIZATION
-         * =========================================================
-         */
-        private String normalizeEventId(
-                        String eventId) {
+        try {
 
-                if (eventId == null
-                                || eventId.isBlank()) {
+            return amount.setScale(
+                    2,
+                    RoundingMode.UNNECESSARY
+            );
 
-                        throw new IllegalArgumentException(
-                                        "Payment event ID is required.");
-                }
+        } catch (
+                ArithmeticException exception
+        ) {
 
-                return eventId.trim();
+            throw new PaymentAmountMismatchException();
+        }
+    }
+
+    /*
+     * =========================================================
+     * PAYMENT EVENT
+     * =========================================================
+     */
+    private void saveEvent(
+            Order order,
+            String provider,
+            String providerEventId,
+            PaymentEventType eventType,
+            BigDecimal amount,
+            String currency
+    ) {
+
+        PaymentEvent event =
+                new PaymentEvent(
+                        order,
+                        provider,
+                        providerEventId,
+                        eventType,
+                        amount,
+                        currency
+                );
+
+        try {
+
+            /*
+             * Force the unique constraint:
+             *
+             * UNIQUE(provider, provider_event_id)
+             */
+            paymentEventRepository
+                    .saveAndFlush(
+                            event
+                    );
+
+        } catch (
+                DataIntegrityViolationException exception
+        ) {
+
+            throw new PaymentEventConflictException();
+        }
+    }
+
+    private String normalizeProvider(
+            String provider
+    ) {
+
+        if (provider == null
+                || provider.isBlank()) {
+
+            throw new IllegalArgumentException(
+                    "Payment provider is required."
+            );
         }
 
-        /*
-         * =========================================================
-         * CURRENCY NORMALIZATION
-         * =========================================================
-         */
-        private String normalizeCurrency(
-                        String currency) {
+        String normalized =
+                provider
+                        .trim()
+                        .toLowerCase(
+                                Locale.ROOT
+                        );
 
-                if (currency == null
-                                || currency.isBlank()) {
+        if (normalized.length() > 50) {
 
-                        throw new PaymentAmountMismatchException();
-                }
-
-                return currency
-                                .trim()
-                                .toUpperCase(
-                                                Locale.ROOT);
+            throw new IllegalArgumentException(
+                    "Payment provider is too long."
+            );
         }
 
-        /*
-         * =========================================================
-         * RESPONSE
-         * =========================================================
-         */
-        private OrderStatusResponse toResponse(
-                        Order order) {
+        return normalized;
+    }
 
-                return new OrderStatusResponse(
-                                order.getId(),
-                                order.getOrderNumber(),
-                                order.getStatus(),
-                                order.getUpdatedAt());
+    private String normalizeEventId(
+            String eventId
+    ) {
+
+        if (eventId == null
+                || eventId.isBlank()) {
+
+            throw new IllegalArgumentException(
+                    "Payment event ID is required."
+            );
         }
+
+        String normalized =
+                eventId.trim();
+
+        if (normalized.length() > 150) {
+
+            throw new IllegalArgumentException(
+                    "Payment event ID is too long."
+            );
+        }
+
+        return normalized;
+    }
+
+    private String normalizeCurrency(
+            String currency
+    ) {
+
+        if (currency == null
+                || currency.isBlank()) {
+
+            throw new PaymentAmountMismatchException();
+        }
+
+        String normalized =
+                currency
+                        .trim()
+                        .toUpperCase(
+                                Locale.ROOT
+                        );
+
+        if (normalized.length() != 3) {
+
+            throw new PaymentAmountMismatchException();
+        }
+
+        return normalized;
+    }
+
+    private OrderStatusResponse toResponse(
+            Order order
+    ) {
+
+        return new OrderStatusResponse(
+                order.getId(),
+                order.getOrderNumber(),
+                order.getStatus(),
+                order.getUpdatedAt()
+        );
+    }
 }

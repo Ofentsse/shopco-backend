@@ -2,125 +2,231 @@ package com.shopco.payment.application;
 
 import com.shopco.order.api.PaymentSuccessRequest;
 import com.shopco.order.application.PaymentLifecycleService;
-import com.shopco.order.domain.Order;
-import com.shopco.order.repository.OrderRepository;
 import com.shopco.payment.payfast.PayFastNotificationParser;
 import com.shopco.payment.payfast.PayFastProperties;
 import com.shopco.payment.payfast.PayFastSignatureService;
+import com.shopco.payment.payfast.PayFastSourceIpValidator;
 import com.shopco.payment.payfast.PayFastValidationClient;
 import com.shopco.shared.exception.InvalidPayFastNotificationException;
-import com.shopco.shared.exception.OrderNotFoundException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.Map;
 
 @Service
 public class PayFastNotificationService {
 
-    private static final String PROVIDER = "payfast";
-    private static final String CURRENCY = "ZAR";
+    private static final String
+            PROVIDER =
+            "payfast";
+
+    private static final String
+            CURRENCY =
+            "ZAR";
+
+    private static final String
+            STATUS_COMPLETE =
+            "COMPLETE";
+
+    private static final String
+            STATUS_CANCELLED =
+            "CANCELLED";
+
+    private static final int
+            MAX_NOTIFICATION_BODY_BYTES =
+            64 * 1024;
 
     private final PayFastNotificationParser parser;
+
     private final PayFastSignatureService signatureService;
+
     private final PayFastValidationClient validationClient;
+
+    private final PayFastSourceIpValidator sourceIpValidator;
+
     private final PayFastProperties properties;
-    private final OrderRepository orderRepository;
-    private final PaymentLifecycleService paymentLifecycleService;
+
+    private final PaymentLifecycleService
+            paymentLifecycleService;
 
     public PayFastNotificationService(
             PayFastNotificationParser parser,
             PayFastSignatureService signatureService,
             PayFastValidationClient validationClient,
+            PayFastSourceIpValidator sourceIpValidator,
             PayFastProperties properties,
-            OrderRepository orderRepository,
             PaymentLifecycleService paymentLifecycleService
     ) {
-        this.parser = parser;
-        this.signatureService = signatureService;
-        this.validationClient = validationClient;
-        this.properties = properties;
-        this.orderRepository = orderRepository;
-        this.paymentLifecycleService = paymentLifecycleService;
+
+        this.parser =
+                parser;
+
+        this.signatureService =
+                signatureService;
+
+        this.validationClient =
+                validationClient;
+
+        this.sourceIpValidator =
+                sourceIpValidator;
+
+        this.properties =
+                properties;
+
+        this.paymentLifecycleService =
+                paymentLifecycleService;
     }
 
-    @Transactional
     public void process(
-            byte[] rawBody
+            byte[] rawBody,
+            String remoteAddress
     ) {
 
         properties.validateConfiguration();
 
+        validateBody(
+                rawBody
+        );
+
         /*
-         * STEP 1
-         * Parse PayFast's application/x-www-form-urlencoded
-         * notification body.
+         * 1. Parse the original form body.
          */
         Map<String, String> fields =
-                parser.parse(rawBody);
+                parser.parse(
+                        rawBody
+                );
 
         /*
-         * STEP 2
-         * Check all critical PayFast fields exist.
+         * 2. Require the fields needed to
+         * authenticate and identify the ITN.
          */
-        validateRequiredFields(fields);
+        validateCommonRequiredFields(
+                fields
+        );
 
-        /*
-         * STEP 3
-         * Verify that the merchant ID in the ITN
-         * belongs to SHOP.CO.
-         */
-        validateMerchant(fields);
+        String paymentStatus =
+                fields.get(
+                        "payment_status"
+                )
+                .trim()
+                .toUpperCase();
 
-        /*
-         * STEP 4
-         * Verify the PayFast-generated signature.
-         */
-        validateSignature(fields);
-
-        /*
-         * STEP 5
-         * Obtain a pessimistic database lock on
-         * the order.
-         *
-         * Because process() is @Transactional,
-         * this lock remains active until the
-         * transaction completes.
-         */
-        Order order =
-                findLockedOrder(fields);
-
-        /*
-         * STEP 6
-         * Confirm the amount received from PayFast
-         * matches SHOP.CO's authoritative order total.
-         */
-        validateAmount(
-                fields,
-                order
+        validatePaymentStatus(
+                paymentStatus
         );
 
         /*
-         * STEP 7
-         * Perform PayFast server-to-server validation.
+         * A successful payment must contain an
+         * amount because SHOP.CO will verify it
+         * against the authoritative order total.
          */
-        validateWithPayFast(fields);
+        if (STATUS_COMPLETE.equals(
+                paymentStatus
+        )) {
+
+            require(
+                    fields,
+                    "amount_gross"
+            );
+        }
 
         /*
-         * STEP 8
-         * Apply the payment result.
-         *
-         * Only COMPLETE payments are allowed to
-         * settle the order and inventory.
+         * 3. Merchant account check.
          */
-        processPaymentStatus(
-                fields,
-                order
+        validateMerchant(
+                fields
         );
+
+        /*
+         * 4. Cryptographic integrity check.
+         */
+        validateSignature(
+                fields
+        );
+
+        /*
+         * 5. Source network validation when
+         * enabled by deployment configuration.
+         */
+        sourceIpValidator.validate(
+                remoteAddress
+        );
+
+        /*
+         * 6. Confirm the exact received data
+         * with PayFast.
+         *
+         * No DB transaction or row lock exists
+         * while this HTTP call is being made.
+         */
+        validateWithPayFast(
+                fields
+        );
+
+        /*
+         * 7. CANCELLED is authenticated but it
+         * does not settle a SHOP.CO order.
+         *
+         * Browser cancel and ITN cancel are not
+         * treated as payment success.
+         */
+        if (STATUS_CANCELLED.equals(
+                paymentStatus
+        )) {
+
+            return;
+        }
+
+        /*
+         * 8. COMPLETE may now enter SHOP.CO's
+         * transactional payment lifecycle.
+         */
+        BigDecimal amount =
+                parseAmount(
+                        fields.get(
+                                "amount_gross"
+                        )
+                );
+
+        String orderNumber =
+                fields.get(
+                        "m_payment_id"
+                )
+                .trim();
+
+        String payFastPaymentId =
+                fields.get(
+                        "pf_payment_id"
+                )
+                .trim();
+
+        paymentLifecycleService
+                .paymentSucceeded(
+                        orderNumber,
+                        new PaymentSuccessRequest(
+                                PROVIDER,
+                                payFastPaymentId,
+                                amount,
+                                CURRENCY
+                        )
+                );
     }
 
-    private void validateRequiredFields(
+    private void validateBody(
+            byte[] rawBody
+    ) {
+
+        if (rawBody == null
+                || rawBody.length == 0
+                || rawBody.length
+                > MAX_NOTIFICATION_BODY_BYTES) {
+
+            throw new InvalidPayFastNotificationException();
+        }
+    }
+
+    private void validateCommonRequiredFields(
             Map<String, String> fields
     ) {
 
@@ -146,13 +252,23 @@ public class PayFastNotificationService {
 
         require(
                 fields,
-                "amount_gross"
-        );
-
-        require(
-                fields,
                 "signature"
         );
+    }
+
+    private void validatePaymentStatus(
+            String paymentStatus
+    ) {
+
+        if (!STATUS_COMPLETE.equals(
+                paymentStatus
+        )
+                && !STATUS_CANCELLED.equals(
+                        paymentStatus
+                )) {
+
+            throw new InvalidPayFastNotificationException();
+        }
     }
 
     private void validateMerchant(
@@ -178,82 +294,17 @@ public class PayFastNotificationService {
             Map<String, String> fields
     ) {
 
-        String receivedSignature =
-                fields.get(
-                        "signature"
-                );
-
         boolean valid =
                 signatureService.verify(
                         fields,
-                        receivedSignature,
-                        properties.getPassphrase()
+                        fields.get(
+                                "signature"
+                        ),
+                        properties
+                                .getPassphrase()
                 );
 
         if (!valid) {
-
-            throw new InvalidPayFastNotificationException();
-        }
-    }
-
-    private Order findLockedOrder(
-            Map<String, String> fields
-    ) {
-
-        String orderNumber =
-                fields.get(
-                        "m_payment_id"
-                );
-
-        return orderRepository
-                .findByOrderNumberForUpdate(
-                        orderNumber
-                )
-                .orElseThrow(
-                        () ->
-                                new OrderNotFoundException(
-                                        orderNumber
-                                )
-                );
-    }
-
-    private void validateAmount(
-            Map<String, String> fields,
-            Order order
-    ) {
-
-        BigDecimal amountGross;
-
-        try {
-
-            amountGross =
-                    new BigDecimal(
-                            fields.get(
-                                    "amount_gross"
-                            )
-                    );
-
-        } catch (
-                NumberFormatException exception
-        ) {
-
-            throw new InvalidPayFastNotificationException();
-        }
-
-        BigDecimal difference =
-                amountGross
-                        .subtract(
-                                order.getTotalAmount()
-                        )
-                        .abs();
-
-        /*
-         * Reject the payment when the difference
-         * exceeds one cent.
-         */
-        if (difference.compareTo(
-                new BigDecimal("0.01")
-        ) > 0) {
 
             throw new InvalidPayFastNotificationException();
         }
@@ -280,57 +331,34 @@ public class PayFastNotificationService {
         }
     }
 
-    private void processPaymentStatus(
-            Map<String, String> fields,
-            Order order
+    private BigDecimal parseAmount(
+            String rawAmount
     ) {
 
-        String paymentStatus =
-                fields.get(
-                        "payment_status"
-                );
+        try {
 
-        /*
-         * Only PayFast COMPLETE payments
-         * settle the SHOP.CO order.
-         */
-        if (!"COMPLETE".equalsIgnoreCase(
-                paymentStatus
-        )) {
+            BigDecimal amount =
+                    new BigDecimal(
+                            rawAmount
+                    );
 
-            return;
+            if (amount.signum() < 0) {
+
+                throw new InvalidPayFastNotificationException();
+            }
+
+            return amount.setScale(
+                    2,
+                    RoundingMode.UNNECESSARY
+            );
+
+        } catch (
+                NumberFormatException
+                | ArithmeticException exception
+        ) {
+
+            throw new InvalidPayFastNotificationException();
         }
-
-        BigDecimal amount =
-                new BigDecimal(
-                        fields.get(
-                                "amount_gross"
-                        )
-                );
-
-        String payFastPaymentId =
-                fields.get(
-                        "pf_payment_id"
-                );
-
-        /*
-         * pf_payment_id becomes our external
-         * payment event ID.
-         *
-         * PaymentLifecycleService already
-         * provides idempotency through the
-         * payment_events table.
-         */
-        paymentLifecycleService
-                .paymentSucceeded(
-                        order.getOrderNumber(),
-                        new PaymentSuccessRequest(
-                                PROVIDER,
-                                payFastPaymentId,
-                                amount,
-                                CURRENCY
-                        )
-                );
     }
 
     private void require(
@@ -339,7 +367,9 @@ public class PayFastNotificationService {
     ) {
 
         String value =
-                fields.get(field);
+                fields.get(
+                        field
+                );
 
         if (value == null
                 || value.isBlank()) {

@@ -13,18 +13,30 @@ import java.time.Duration;
 @Component
 public class PayFastValidationClient {
 
+    private static final Duration
+            CONNECT_TIMEOUT =
+            Duration.ofSeconds(5);
+
+    private static final Duration
+            REQUEST_TIMEOUT =
+            Duration.ofSeconds(15);
+
     private final PayFastProperties properties;
+
     private final HttpClient httpClient;
 
     public PayFastValidationClient(
             PayFastProperties properties
     ) {
-        this.properties = properties;
+
+        this.properties =
+                properties;
 
         this.httpClient =
-                HttpClient.newBuilder()
+                HttpClient
+                        .newBuilder()
                         .connectTimeout(
-                                Duration.ofSeconds(5)
+                                CONNECT_TIMEOUT
                         )
                         .build();
     }
@@ -36,21 +48,28 @@ public class PayFastValidationClient {
         try {
 
             HttpRequest request =
-                    HttpRequest.newBuilder()
+                    HttpRequest
+                            .newBuilder()
                             .uri(
                                     URI.create(
-                                            properties.getValidateUrl()
+                                            properties
+                                                    .getValidateUrl()
                                     )
                             )
                             .timeout(
-                                    Duration.ofSeconds(15)
+                                    REQUEST_TIMEOUT
                             )
                             .header(
                                     "Content-Type",
                                     "application/x-www-form-urlencoded"
                             )
+                            .header(
+                                    "Accept",
+                                    "text/plain"
+                            )
                             .POST(
-                                    HttpRequest.BodyPublishers
+                                    HttpRequest
+                                            .BodyPublishers
                                             .ofString(
                                                     parameterString
                                             )
@@ -60,7 +79,8 @@ public class PayFastValidationClient {
             HttpResponse<String> response =
                     httpClient.send(
                             request,
-                            HttpResponse.BodyHandlers
+                            HttpResponse
+                                    .BodyHandlers
                                     .ofString()
                     );
 
@@ -73,12 +93,17 @@ public class PayFastValidationClient {
             }
 
             return "VALID".equals(
-                    response.body().trim()
+                    response
+                            .body()
+                            .trim()
             );
 
-        } catch (InterruptedException exception) {
+        } catch (
+                InterruptedException exception
+        ) {
 
-            Thread.currentThread()
+            Thread
+                    .currentThread()
                     .interrupt();
 
             throw new PaymentProviderException(
@@ -86,10 +111,21 @@ public class PayFastValidationClient {
                     exception
             );
 
-        } catch (IOException exception) {
+        } catch (
+                IOException exception
+        ) {
 
             throw new PaymentProviderException(
                     "Unable to communicate with PayFast.",
+                    exception
+            );
+
+        } catch (
+                IllegalArgumentException exception
+        ) {
+
+            throw new PaymentProviderException(
+                    "PayFast validation configuration is invalid.",
                     exception
             );
         }

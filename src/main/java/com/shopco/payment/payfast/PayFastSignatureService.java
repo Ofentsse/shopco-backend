@@ -7,22 +7,14 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
 public class PayFastSignatureService {
 
-    /*
-     * PayFast Custom Integration field order.
-     *
-     * IMPORTANT:
-     * Custom-payment signatures must NOT be sorted
-     * alphabetically.
-     *
-     * The fields are processed in PayFast's documented
-     * payment-field order.
-     */
-    private static final List<String> PAYMENT_FIELD_ORDER =
+    private static final List<String>
+            PAYMENT_FIELD_ORDER =
             List.of(
                     "merchant_id",
                     "merchant_key",
@@ -69,19 +61,9 @@ public class PayFastSignatureService {
                     "subscription_notify_buyer"
             );
 
-    /**
-     * Generates the signature used when SHOP.CO sends a
+    /*
+     * Signature generated when SHOP.CO sends the
      * customer to PayFast.
-     *
-     * Example:
-     *
-     * merchant_id=...
-     * &merchant_key=...
-     * &return_url=...
-     * ...
-     * &passphrase=...
-     *
-     * The resulting parameter string is MD5 hashed.
      */
     public String generate(
             Map<String, String> fields,
@@ -91,12 +73,17 @@ public class PayFastSignatureService {
         StringBuilder parameterString =
                 new StringBuilder();
 
-        for (String fieldName : PAYMENT_FIELD_ORDER) {
+        for (String fieldName
+                : PAYMENT_FIELD_ORDER) {
 
             String value =
-                    fields.get(fieldName);
+                    fields.get(
+                            fieldName
+                    );
 
-            if (value == null || value.isBlank()) {
+            if (value == null
+                    || value.isBlank()) {
+
                 continue;
             }
 
@@ -107,13 +94,6 @@ public class PayFastSignatureService {
             );
         }
 
-        /*
-         * PayFast requires the passphrase to be appended
-         * to the END of the payment parameter string.
-         *
-         * Never include the passphrase as a browser/form
-         * field.
-         */
         if (passphrase != null
                 && !passphrase.isBlank()) {
 
@@ -129,15 +109,8 @@ public class PayFastSignatureService {
         );
     }
 
-    /**
-     * Verifies the signature received in a PayFast
-     * Instant Transaction Notification (ITN).
-     *
-     * PayFast signs all ITN fields except the
-     * "signature" field itself.
-     *
-     * The passphrase is appended after the ITN
-     * parameter string before calculating MD5.
+    /*
+     * Verify PayFast's ITN signature.
      */
     public boolean verify(
             Map<String, String> fields,
@@ -151,8 +124,28 @@ public class PayFastSignatureService {
             return false;
         }
 
+        String normalizedSignature =
+                submittedSignature
+                        .trim()
+                        .toLowerCase(
+                                Locale.ROOT
+                        );
+
+        /*
+         * MD5 signatures are exactly 32
+         * hexadecimal characters.
+         */
+        if (!normalizedSignature.matches(
+                "^[0-9a-f]{32}$"
+        )) {
+
+            return false;
+        }
+
         String parameterString =
-                createServerValidationString(fields);
+                createServerValidationString(
+                        fields
+                );
 
         String stringToHash =
                 parameterString;
@@ -169,27 +162,21 @@ public class PayFastSignatureService {
         }
 
         String expectedSignature =
-                md5(stringToHash);
+                md5(
+                        stringToHash
+                );
 
         return constantTimeEquals(
                 expectedSignature,
-                submittedSignature.trim()
+                normalizedSignature
         );
     }
 
-    /**
-     * Creates the parameter string that is posted back
-     * to PayFast's:
+    /*
+     * Used for PayFast server-to-server
+     * ITN validation.
      *
-     * /eng/query/validate
-     *
-     * endpoint.
-     *
-     * IMPORTANT:
-     * - signature is excluded
-     * - passphrase is NOT included
-     * - all other PayFast ITN fields are included
-     * - incoming field order is preserved
+     * Incoming field order is preserved.
      */
     public String createServerValidationString(
             Map<String, String> fields
@@ -207,11 +194,15 @@ public class PayFastSignatureService {
             String value =
                     entry.getValue();
 
-            if ("signature".equals(key)) {
+            if ("signature".equals(
+                    key
+            )) {
+
                 continue;
             }
 
             if (value == null) {
+
                 continue;
             }
 
@@ -225,13 +216,6 @@ public class PayFastSignatureService {
         return parameterString.toString();
     }
 
-    /**
-     * Adds:
-     *
-     * key=urlEncodedValue
-     *
-     * to an existing parameter string.
-     */
     private void appendParameter(
             StringBuilder parameterString,
             String key,
@@ -239,6 +223,7 @@ public class PayFastSignatureService {
     ) {
 
         if (!parameterString.isEmpty()) {
+
             parameterString.append("&");
         }
 
@@ -252,14 +237,6 @@ public class PayFastSignatureService {
                 );
     }
 
-    /**
-     * Java's URLEncoder gives the form-style encoding
-     * PayFast expects:
-     *
-     * space -> +
-     * :     -> %3A
-     * /     -> %2F
-     */
     private String encode(
             String value
     ) {
@@ -270,10 +247,6 @@ public class PayFastSignatureService {
         );
     }
 
-    /**
-     * PayFast Custom Integration uses a lowercase
-     * MD5 signature.
-     */
     private String md5(
             String value
     ) {
@@ -307,7 +280,9 @@ public class PayFastSignatureService {
 
             return result.toString();
 
-        } catch (NoSuchAlgorithmException exception) {
+        } catch (
+                NoSuchAlgorithmException exception
+        ) {
 
             throw new IllegalStateException(
                     "MD5 algorithm is unavailable.",
@@ -316,10 +291,6 @@ public class PayFastSignatureService {
         }
     }
 
-    /**
-     * Avoid ordinary String.equals for signature
-     * comparison.
-     */
     private boolean constantTimeEquals(
             String expected,
             String actual

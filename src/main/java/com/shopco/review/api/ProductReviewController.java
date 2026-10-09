@@ -1,6 +1,7 @@
 package com.shopco.review.api;
 
 import com.shopco.review.application.ProductReviewService;
+import com.shopco.shared.validation.PageableValidator;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -16,11 +17,16 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Set;
 import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1")
 public class ProductReviewController {
+
+    private static final Set<String>
+            ALLOWED_SORT_FIELDS =
+            Set.of();
 
     private final ProductReviewService
             reviewService;
@@ -57,18 +63,21 @@ public class ProductReviewController {
         );
     }
 
-    /*
-     * Public list of published reviews.
-     */
     @GetMapping(
             "/products/{productId}/reviews"
     )
     public Page<ReviewResponse> findReviews(
+
             @PathVariable
             UUID productId,
 
             Pageable pageable
     ) {
+
+        PageableValidator.validate(
+                pageable,
+                ALLOWED_SORT_FIELDS
+        );
 
         return reviewService
                 .findPublishedReviews(
@@ -77,13 +86,11 @@ public class ProductReviewController {
                 );
     }
 
-    /*
-     * Public rating summary.
-     */
     @GetMapping(
             "/products/{productId}/reviews/summary"
     )
     public ReviewSummaryResponse getSummary(
+
             @PathVariable
             UUID productId
     ) {
