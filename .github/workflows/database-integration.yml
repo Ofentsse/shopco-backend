@@ -30,7 +30,7 @@ jobs:
   mysql-testcontainers:
     name: MySQL Database Integration
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -66,4 +66,12 @@ jobs:
           --batch-mode
           --no-transfer-progress
           -Dtest=DatabaseSmokeIntegrationTest
+          test
+
+      - name: Run inventory pessimistic lock test
+        run: >
+          ./mvnw
+          --batch-mode
+          --no-transfer-progress
+          -Dtest=InventoryPessimisticLockDatabaseIntegrationTest
           test
