@@ -105,6 +105,28 @@ public class Inventory {
         quantityReserved -= quantity;
     }
 
+    public void commitReservation(
+            int quantity) {
+
+        if (quantity <= 0) {
+            throw new IllegalArgumentException(
+                    "Committed quantity must be greater than zero.");
+        }
+
+        if (quantity > quantityReserved) {
+            throw new IllegalArgumentException(
+                    "Cannot commit more stock than is reserved.");
+        }
+
+        if (quantity > quantityOnHand) {
+            throw new IllegalStateException(
+                    "Reserved stock exceeds physical stock.");
+        }
+
+        quantityReserved -= quantity;
+        quantityOnHand -= quantity;
+    }
+
     public void setReorderLevel(
             int reorderLevel) {
         this.reorderLevel = reorderLevel;
