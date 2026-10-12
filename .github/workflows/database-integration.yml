@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   mysql-testcontainers:
-    name: MySQL Testcontainers
+    name: MySQL Database Integration
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -52,10 +52,18 @@ jobs:
           ./mvnw --version
           docker version
 
-      - name: Run MySQL Testcontainers smoke test
+      - name: Run MySQL container smoke test
         run: >
           ./mvnw
           --batch-mode
           --no-transfer-progress
           -Dtest=MySqlContainerSmokeTest
+          test
+
+      - name: Run Flyway database integration test
+        run: >
+          ./mvnw
+          --batch-mode
+          --no-transfer-progress
+          -Dtest=DatabaseSmokeIntegrationTest
           test

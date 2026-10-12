@@ -9,15 +9,15 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@Testcontainers(
-        disabledWithoutDocker = true
-)
+@Testcontainers(disabledWithoutDocker = true)
 class DatabaseSmokeIntegrationTest
         extends MySqlIntegrationTestBase {
 
@@ -27,13 +27,22 @@ class DatabaseSmokeIntegrationTest
      *
      * PROVES:
      *
-     * 1. Docker-backed MySQL starts.
-     * 2. SHOP.CO migrations are discovered.
-     * 3. Flyway can migrate an empty database.
-     * 4. No migrations remain pending.
-     * 5. Critical production tables really exist.
+     * 1. Docker-backed MySQL starts successfully.
+     * 2. SHOP.CO Flyway migrations are discovered.
+     * 3. A fresh MySQL database can migrate from V1 -> V17.
+     * 4. The current schema version is exactly V17.
+     * 5. No Flyway migrations remain pending.
+     * 6. No Flyway migrations failed.
+     * 7. All 17 versioned migrations were applied successfully.
+     * 8. Critical production tables actually exist in MySQL.
+     *
+     * This is deliberately executed against a real MySQL
+     * Testcontainer rather than H2 or an in-memory database.
      * =========================================================
      */
+
+    private static final String EXPECTED_LATEST_VERSION = "17";
+    private static final int EXPECTED_VERSIONED_MIGRATIONS = 17;
 
     @Test
     void freshMySqlDatabaseShouldApplyAllFlywayMigrations()
@@ -46,31 +55,63 @@ class DatabaseSmokeIntegrationTest
                                 MYSQL.getUsername(),
                                 MYSQL.getPassword()
                         )
-                        .locations(
-                                "classpath:db/migration"
-                        )
+                        .locations("classpath:db/migration")
                         .load();
 
         /*
-         * Container database starts empty.
+         * The Testcontainers database starts empty.
          *
-         * Every application migration must therefore
-         * be executed from the beginning.
+         * Flyway must therefore be capable of building the
+         * complete SHOP.CO schema from the migration history.
          */
         MigrateResult result =
                 flyway.migrate();
 
         assertNotNull(
-                result
+                result,
+                "Flyway migrate result must not be null."
         );
 
         assertTrue(
-                result.success
+                result.success,
+                "Flyway must migrate the fresh MySQL database successfully."
         );
 
         /*
-         * After migrate(), there must be nothing left
-         * waiting to execute.
+         * Verify that Flyway considers one migration to be
+         * the current schema version.
+         */
+        MigrationInfo current =
+                flyway.info()
+                        .current();
+
+        assertNotNull(
+                current,
+                "Flyway must report a current schema version."
+        );
+
+        assertNotNull(
+                current.getVersion(),
+                "Current Flyway migration must have a version."
+        );
+
+        /*
+         * The application currently contains migrations
+         * V1 through V17.
+         *
+         * When V18 is intentionally introduced later,
+         * this constant must be updated as part of that
+         * database migration change.
+         */
+        assertEquals(
+                EXPECTED_LATEST_VERSION,
+                current.getVersion().toString(),
+                "Fresh database must reach the expected Flyway schema version."
+        );
+
+        /*
+         * After migration there must be nothing waiting
+         * to execute.
          */
         MigrationInfo[] pending =
                 flyway.info()
@@ -78,26 +119,15 @@ class DatabaseSmokeIntegrationTest
 
         assertEquals(
                 0,
-                pending.length
+                pending.length,
+                "No Flyway migrations should remain pending."
         );
 
         /*
-         * There must be a current schema version.
+         * Now inspect the real MySQL database directly.
          *
-         * We deliberately do not hard-code "17".
-         *
-         * When V18, V19, etc. are added later, this
-         * test should continue proving that the full
-         * migration chain succeeds.
-         */
-        assertNotNull(
-                flyway.info()
-                        .current()
-        );
-
-        /*
-         * Verify actual MySQL schema contents rather
-         * than trusting Flyway alone.
+         * This ensures we are not relying only on Flyway's
+         * Java API to determine whether migration succeeded.
          */
         try (
                 Connection connection =
@@ -108,9 +138,87 @@ class DatabaseSmokeIntegrationTest
                         )
         ) {
 
+            /*
+             * =================================================
+             * DATABASE ENGINE
+             * =================================================
+             */
+
+            DatabaseMetaData metadata =
+                    connection.getMetaData();
+
+            assertEquals(
+                    "MySQL",
+                    metadata.getDatabaseProductName(),
+                    "Database integration tests must run against real MySQL."
+            );
+
+            assertTrue(
+                    metadata.getDatabaseMajorVersion() >= 8,
+                    "SHOP.CO database tests require MySQL 8 or newer."
+            );
+
+            /*
+             * =================================================
+             * FLYWAY HISTORY
+             * =================================================
+             */
+
+            assertTableExists(
+                    connection,
+                    "flyway_schema_history"
+            );
+
+            int successfulVersionedMigrations =
+                    queryForInt(
+                            connection,
+                            """
+                            SELECT COUNT(*)
+                            FROM flyway_schema_history
+                            WHERE success = 1
+                              AND version IS NOT NULL
+                            """
+                    );
+
+            assertEquals(
+                    EXPECTED_VERSIONED_MIGRATIONS,
+                    successfulVersionedMigrations,
+                    "Fresh database must contain all successful versioned migrations."
+            );
+
+            int failedMigrations =
+                    queryForInt(
+                            connection,
+                            """
+                            SELECT COUNT(*)
+                            FROM flyway_schema_history
+                            WHERE success = 0
+                            """
+                    );
+
+            assertEquals(
+                    0,
+                    failedMigrations,
+                    "Flyway history must contain no failed migrations."
+            );
+
+            /*
+             * =================================================
+             * CRITICAL APPLICATION TABLES
+             * =================================================
+             *
+             * These tables intentionally span multiple
+             * SHOP.CO modules and migration stages.
+             */
+
             assertTableExists(
                     connection,
                     "refresh_tokens"
+            );
+
+            assertTableExists(
+                    connection,
+                    "inventory"
             );
 
             assertTableExists(
@@ -123,13 +231,26 @@ class DatabaseSmokeIntegrationTest
                     "payment_events"
             );
 
+            assertTableExists(
+                    connection,
+                    "promotions"
+            );
+
+            assertTableExists(
+                    connection,
+                    "promotion_redemptions"
+            );
+
             /*
-             * Flyway must have created its schema
-             * history table as well.
+             * admin_audit_events was introduced by V17.
+             *
+             * Checking it gives us an additional physical
+             * confirmation that the latest migration reached
+             * the database.
              */
             assertTableExists(
                     connection,
-                    "flyway_schema_history"
+                    "admin_audit_events"
             );
         }
     }
@@ -137,7 +258,7 @@ class DatabaseSmokeIntegrationTest
     private void assertTableExists(
             Connection connection,
             String tableName
-    ) throws Exception {
+    ) throws SQLException {
 
         DatabaseMetaData metadata =
                 connection.getMetaData();
@@ -161,6 +282,28 @@ class DatabaseSmokeIntegrationTest
                                     + tableName
                                     + "' to exist."
             );
+        }
+    }
+
+    private int queryForInt(
+            Connection connection,
+            String sql
+    ) throws SQLException {
+
+        try (
+                PreparedStatement statement =
+                        connection.prepareStatement(sql);
+
+                ResultSet resultSet =
+                        statement.executeQuery()
+        ) {
+
+            assertTrue(
+                    resultSet.next(),
+                    "Expected database query to return one row."
+            );
+
+            return resultSet.getInt(1);
         }
     }
 }
