@@ -9,7 +9,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 
-@SpringBootTest
+@SpringBootTest(properties = "security.jwt.secret=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 @Testcontainers(disabledWithoutDocker = true)
 class ShopcoBackendApplicationTests {
 
