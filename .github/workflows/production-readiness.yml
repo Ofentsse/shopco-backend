@@ -29,6 +29,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+      
+      - name: Run full Maven test suite
+        run: ./mvnw clean verify
 
       - name: Upload JaCoCo coverage report
         if: success()
