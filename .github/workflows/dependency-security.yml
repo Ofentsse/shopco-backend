@@ -9,11 +9,17 @@ on:
 permissions:
   contents: read
 
+# Avoid concurrent cold-start NVD downloads using the same API key.
+concurrency:
+  group: owasp-dependency-check
+  cancel-in-progress: false
+
 jobs:
   dependency-check:
     name: OWASP Dependency Check
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # GitHub-hosted jobs have a six-hour maximum. Leave time for cleanup.
+    timeout-minutes: 350
 
     steps:
       - name: Checkout repository
@@ -29,12 +35,20 @@ jobs:
       - name: Make Maven wrapper executable
         run: chmod +x ./mvnw
 
-      - name: Verify NVD API key
+      - name: Restore cached OWASP vulnerability database
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/dependency-check-data
+          key: ${{ runner.os }}-owasp-v13-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-owasp-v13-
+
+      - name: Verify NVD API key is available
         env:
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
         run: |
           if [ -z "$NVD_API_KEY" ]; then
-            echo "NVD_API_KEY repository secret is missing."
+            echo 'NVD_API_KEY repository secret is missing.'
             exit 1
           fi
 
@@ -45,7 +59,8 @@ jobs:
           ./mvnw -B -ntp \
             org.owasp:dependency-check-maven:13.0.0:check \
             -DnvdApiKeyEnvironmentVariable=NVD_API_KEY \
-            -Dformats=HTML,JSON \
+            "-DdataDirectory=${RUNNER_TEMP}/dependency-check-data" \
+            -Dformat=HTML,JSON \
             -DfailBuildOnCVSS=11
 
       - name: Upload vulnerability reports
