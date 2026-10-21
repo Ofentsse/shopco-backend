@@ -2,9 +2,6 @@
 name: Dependency Security Scan
 
 on:
-  push:
-    branches:
-      - feature/production-readiness-gate
   workflow_dispatch:
 
 permissions:
