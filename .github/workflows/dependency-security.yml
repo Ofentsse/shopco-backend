@@ -60,8 +60,16 @@ jobs:
             org.owasp:dependency-check-maven:13.0.0:check \
             -DnvdApiKeyEnvironmentVariable=NVD_API_KEY \
             "-DdataDirectory=${RUNNER_TEMP}/dependency-check-data" \
-            -Dformat=HTML,JSON \
+            -Dformat=ALL \
             -DfailBuildOnCVSS=11
+
+      # Persist the NVD database even if report generation or analysis fails.
+      - name: Save OWASP vulnerability database cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/dependency-check-data
+          key: ${{ runner.os }}-owasp-v13-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload vulnerability reports
         if: always()
