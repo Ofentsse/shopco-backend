@@ -60,3 +60,6 @@ build/
 *.swp
 *.swo
 *~cookies.txt
+
+# Local configuration containing development secrets
+/config/application-local.yml
