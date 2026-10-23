@@ -1,9 +1,11 @@
+
 package com.shopco.config;
 
 import com.shopco.auth.security.ShopcoUserDetailsService;
 import com.shopco.security.ApiAccessDeniedHandler;
 import com.shopco.security.ApiAuthenticationEntryPoint;
 import com.shopco.security.PublicEndpointRateLimitFilter;
+
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -20,11 +22,19 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 
 @Configuration
 @EnableMethodSecurity
 public class SecurityConfig {
+
+    /*
+     * =====================================================
+     * PASSWORD ENCODER
+     * =====================================================
+     */
 
     @Bean
     PasswordEncoder passwordEncoder() {
@@ -32,6 +42,12 @@ public class SecurityConfig {
         return PasswordEncoderFactories
                 .createDelegatingPasswordEncoder();
     }
+
+    /*
+     * =====================================================
+     * AUTHENTICATION MANAGER
+     * =====================================================
+     */
 
     @Bean
     AuthenticationManager authenticationManager(
@@ -48,21 +64,56 @@ public class SecurityConfig {
                 passwordEncoder
         );
 
-        return new ProviderManager(
-                provider
-        );
+        return new ProviderManager(provider);
     }
+
+    /*
+     * =====================================================
+     * CSRF TOKEN REPOSITORY
+     * =====================================================
+     *
+     * CSRF tokens are stored in an HttpOnly cookie.
+     *
+     * GET /api/v1/auth/csrf
+     *
+     * Clients send the returned token through:
+     *
+     * X-XSRF-TOKEN
+     */
+
+    @Bean
+    CookieCsrfTokenRepository csrfTokenRepository() {
+
+        CookieCsrfTokenRepository repository =
+                new CookieCsrfTokenRepository();
+
+        repository.setCookiePath(
+                "/api/v1/auth"
+        );
+
+        repository.setCookieCustomizer(
+                cookie -> cookie.sameSite("Lax")
+        );
+
+        return repository;
+    }
+
+    /*
+     * =====================================================
+     * SECURITY FILTER CHAIN
+     * =====================================================
+     */
 
     @Bean
     SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             JwtAuthenticationConverter jwtAuthenticationConverter,
             ApiAuthenticationEntryPoint authenticationEntryPoint,
-            ApiAccessDeniedHandler accessDeniedHandler
+            ApiAccessDeniedHandler accessDeniedHandler,
+            CookieCsrfTokenRepository csrfTokenRepository
     ) throws Exception {
 
-        PublicEndpointRateLimitFilter
-                rateLimitFilter =
+        PublicEndpointRateLimitFilter rateLimitFilter =
                 new PublicEndpointRateLimitFilter();
 
         http
@@ -72,34 +123,17 @@ public class SecurityConfig {
                  * SECURITY RESPONSE HEADERS
                  * =====================================================
                  */
+
                 .headers(headers -> headers
 
-                        /*
-                         * Prevent browsers from guessing
-                         * response content types.
-                         *
-                         * X-Content-Type-Options: nosniff
-                         */
                         .contentTypeOptions(
                                 Customizer.withDefaults()
                         )
 
-                        /*
-                         * Prevent SHOP.CO API responses
-                         * from being embedded in frames.
-                         *
-                         * X-Frame-Options: DENY
-                         */
                         .frameOptions(frame ->
                                 frame.deny()
                         )
 
-                        /*
-                         * Do not send the referring URL
-                         * to another origin.
-                         *
-                         * Referrer-Policy: no-referrer
-                         */
                         .referrerPolicy(referrer ->
                                 referrer.policy(
                                         ReferrerPolicyHeaderWriter
@@ -108,13 +142,6 @@ public class SecurityConfig {
                                 )
                         )
 
-                        /*
-                         * SHOP.CO backend responses are API
-                         * responses and do not execute scripts,
-                         * styles, images or embedded content.
-                         *
-                         * This CSP is intentionally strict.
-                         */
                         .contentSecurityPolicy(csp ->
                                 csp.policyDirectives(
                                         "default-src 'none'; "
@@ -124,35 +151,10 @@ public class SecurityConfig {
                                 )
                         )
 
-                        /*
-                         * Prevent authenticated and sensitive API
-                         * responses from being stored in browser
-                         * caches.
-                         *
-                         * Cache-Control:
-                         * no-cache, no-store, max-age=0,
-                         * must-revalidate
-                         *
-                         * Pragma: no-cache
-                         * Expires: 0
-                         */
                         .cacheControl(
                                 Customizer.withDefaults()
                         )
 
-                        /*
-                         * HTTPS-only protection.
-                         *
-                         * Spring Security sends HSTS only when
-                         * the request is considered secure.
-                         *
-                         * Local HTTP development therefore
-                         * continues to work normally.
-                         *
-                         * Do not enable preload yet.
-                         * We can revisit preload when the
-                         * production domain is final.
-                         */
                         .httpStrictTransportSecurity(hsts ->
                                 hsts
                                         .includeSubDomains(true)
@@ -165,17 +167,67 @@ public class SecurityConfig {
 
                 /*
                  * =====================================================
-                 * CSRF
+                 * CSRF PROTECTION
                  * =====================================================
                  *
-                 * Current SHOP.CO API uses stateless bearer JWT
-                 * authentication.
+                 * Protect authentication operations
+                 * which use refresh-token cookies.
                  *
-                 * Refresh token cookie posture will be revisited
-                 * when the frontend deployment model is finalized.
+                 * POST /api/v1/auth/login
+                 * POST /api/v1/auth/refresh
+                 * POST /api/v1/auth/logout
+                 *
+                 * Bearer-token API operations and
+                 * PayFast notifications are not
+                 * subject to this CSRF matcher.
                  */
-                .csrf(
-                        AbstractHttpConfigurer::disable
+
+                .csrf(csrf -> csrf
+
+                        .csrfTokenRepository(
+                                csrfTokenRepository
+                        )
+
+                        .csrfTokenRequestHandler(
+                                new CsrfTokenRequestAttributeHandler()
+                        )
+
+                        /*
+                         * Use the request URI minus
+                         * the context path.
+                         *
+                         * This avoids servlet-path
+                         * inconsistencies in MockMvc.
+                         */
+
+                        .requireCsrfProtectionMatcher(request -> {
+
+                            if (!"POST".equalsIgnoreCase(
+                                    request.getMethod()
+                            )) {
+                                return false;
+                            }
+
+                            String contextPath =
+                                    request.getContextPath();
+
+                            String requestUri =
+                                    request.getRequestURI();
+
+                            String path =
+                                    requestUri.substring(
+                                            contextPath.length()
+                                    );
+
+                            return switch (path) {
+
+                                case "/api/v1/auth/login",
+                                     "/api/v1/auth/refresh",
+                                     "/api/v1/auth/logout" -> true;
+
+                                default -> false;
+                            };
+                        })
                 )
 
                 /*
@@ -183,23 +235,17 @@ public class SecurityConfig {
                  * STATELESS SESSION MANAGEMENT
                  * =====================================================
                  */
+
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(
                                 SessionCreationPolicy.STATELESS
                         )
                 )
 
-                /*
-                 * No server-side request cache is needed
-                 * for a stateless REST API.
-                 */
                 .requestCache(
                         AbstractHttpConfigurer::disable
                 )
 
-                /*
-                 * Browser login mechanisms are not used.
-                 */
                 .formLogin(
                         AbstractHttpConfigurer::disable
                 )
@@ -208,38 +254,25 @@ public class SecurityConfig {
                         AbstractHttpConfigurer::disable
                 )
 
-                /*
-                 * Spring Security's built-in logout assumes
-                 * session-oriented authentication.
-                 *
-                 * SHOP.CO has its own /api/v1/auth/logout
-                 * endpoint.
-                 */
                 .logout(
                         AbstractHttpConfigurer::disable
                 )
 
                 /*
                  * =====================================================
-                 * CONSISTENT API SECURITY ERRORS
+                 * SECURITY ERROR HANDLING
                  * =====================================================
-                 *
-                 * 401:
-                 * missing / invalid authentication
-                 *
-                 * 403:
-                 * authenticated but insufficient privileges
                  */
-                .exceptionHandling(exceptions ->
-                        exceptions
 
-                                .authenticationEntryPoint(
-                                        authenticationEntryPoint
-                                )
+                .exceptionHandling(exceptions -> exceptions
 
-                                .accessDeniedHandler(
-                                        accessDeniedHandler
-                                )
+                        .authenticationEntryPoint(
+                                authenticationEntryPoint
+                        )
+
+                        .accessDeniedHandler(
+                                accessDeniedHandler
+                        )
                 )
 
                 /*
@@ -247,6 +280,7 @@ public class SecurityConfig {
                  * PUBLIC ENDPOINT RATE LIMITING
                  * =====================================================
                  */
+
                 .addFilterBefore(
                         rateLimitFilter,
                         BearerTokenAuthenticationFilter.class
@@ -257,11 +291,23 @@ public class SecurityConfig {
                  * AUTHORIZATION
                  * =====================================================
                  */
+
                 .authorizeHttpRequests(auth -> auth
 
                         /*
-                         * Authentication.
+                         * CSRF token acquisition.
                          */
+
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/api/v1/auth/csrf"
+                        )
+                        .permitAll()
+
+                        /*
+                         * Authentication endpoints.
+                         */
+
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/v1/auth/register",
@@ -272,8 +318,9 @@ public class SecurityConfig {
                         .permitAll()
 
                         /*
-                         * Public catalog.
+                         * Public product catalog.
                          */
+
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/v1/products",
@@ -286,6 +333,7 @@ public class SecurityConfig {
                         /*
                          * Newsletter.
                          */
+
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/v1/newsletter/subscriptions",
@@ -296,6 +344,7 @@ public class SecurityConfig {
                         /*
                          * PayFast server callback.
                          */
+
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/v1/payments/payfast/notify"
@@ -305,6 +354,7 @@ public class SecurityConfig {
                         /*
                          * PayFast browser redirects.
                          */
+
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/v1/payments/payfast/return",
@@ -313,8 +363,9 @@ public class SecurityConfig {
                         .permitAll()
 
                         /*
-                         * Basic health endpoint.
+                         * Health endpoint.
                          */
+
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/actuator/health"
@@ -322,17 +373,18 @@ public class SecurityConfig {
                         .permitAll()
 
                         /*
-                         * Administration.
+                         * Admin endpoints.
                          */
+
                         .requestMatchers(
                                 "/api/v1/admin/**"
                         )
                         .hasRole("ADMIN")
 
                         /*
-                         * Everything else requires
-                         * authentication.
+                         * All other endpoints.
                          */
+
                         .anyRequest()
                         .authenticated()
                 )
@@ -342,27 +394,22 @@ public class SecurityConfig {
                  * JWT RESOURCE SERVER
                  * =====================================================
                  */
-                .oauth2ResourceServer(oauth2 ->
-                        oauth2
 
-                                /*
-                                 * Apply the same 401/403 handlers
-                                 * specifically to bearer-token
-                                 * processing.
-                                 */
-                                .authenticationEntryPoint(
-                                        authenticationEntryPoint
-                                )
+                .oauth2ResourceServer(oauth2 -> oauth2
 
-                                .accessDeniedHandler(
-                                        accessDeniedHandler
-                                )
+                        .authenticationEntryPoint(
+                                authenticationEntryPoint
+                        )
 
-                                .jwt(jwt ->
-                                        jwt.jwtAuthenticationConverter(
-                                                jwtAuthenticationConverter
-                                        )
+                        .accessDeniedHandler(
+                                accessDeniedHandler
+                        )
+
+                        .jwt(jwt ->
+                                jwt.jwtAuthenticationConverter(
+                                        jwtAuthenticationConverter
                                 )
+                        )
                 );
 
         return http.build();
