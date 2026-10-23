@@ -1,3 +1,4 @@
+
 package com.shopco.auth.security;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -20,16 +21,38 @@ public class TokenService {
 
     public TokenService(
             JwtEncoder jwtEncoder,
+
             @Value("${security.jwt.issuer}")
             String issuer,
+
             @Value("${security.jwt.access-token-minutes}")
             long accessTokenMinutes
     ) {
+
+        if (issuer == null || issuer.isBlank()) {
+            throw new IllegalStateException(
+                    "JWT issuer must be configured."
+            );
+        }
+
+        if (accessTokenMinutes <= 0) {
+            throw new IllegalStateException(
+                    "JWT access token lifetime must be positive."
+            );
+        }
+
+        // Use the same normalized issuer as JwtConfig.
+        this.issuer = issuer.trim();
+
         this.jwtEncoder = jwtEncoder;
-        this.issuer = issuer;
+
         this.accessTokenMinutes = accessTokenMinutes;
     }
 
+    /*
+     * Generate a signed JWT access token
+     * for an authenticated Shopco user.
+     */
     public String generateAccessToken(
             Authentication authentication
     ) {
@@ -70,6 +93,10 @@ public class TokenService {
                 .getTokenValue();
     }
 
+    /*
+     * Return the configured access-token
+     * lifetime in seconds.
+     */
     public long getExpiresInSeconds() {
 
         return Duration
