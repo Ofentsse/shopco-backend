@@ -1,0 +1,63 @@
+# =====================================================
+# SHOPCO BACKEND — PRODUCTION CONFIGURATION
+# Java 25 | Spring Boot 4.1.1 | MySQL | Flyway
+# =====================================================
+
+spring:
+
+  # ---------------------------------------------------
+  # MYSQL DATABASE
+  # ---------------------------------------------------
+
+  datasource:
+
+    url: jdbc:mysql://${SHOPCO_DB_HOST}:${SHOPCO_DB_PORT:3306}/${SHOPCO_DB_NAME}?sslMode=VERIFY_IDENTITY
+
+    username: ${SHOPCO_DB_USERNAME}
+    password: ${SHOPCO_DB_PASSWORD}
+
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+    hikari:
+      maximum-pool-size: ${SHOPCO_DB_POOL_MAX:10}
+      connection-timeout: 30000
+
+  # ---------------------------------------------------
+  # JPA / HIBERNATE
+  # ---------------------------------------------------
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+    open-in-view: false
+
+  # ---------------------------------------------------
+  # FLYWAY DATABASE MIGRATIONS
+  # ---------------------------------------------------
+
+  flyway:
+    enabled: true
+
+# =====================================================
+# PAYFAST PRODUCTION CONFIGURATION
+# =====================================================
+
+payments:
+  payfast:
+
+    sandbox: false
+
+    process-url: https://www.payfast.co.za/eng/process
+
+    validate-url: https://www.payfast.co.za/eng/query/validate
+
+    merchant-id: ${PAYFAST_MERCHANT_ID}
+    merchant-key: ${PAYFAST_MERCHANT_KEY}
+    passphrase: ${PAYFAST_PASSPHRASE}
+
+    return-url: ${PAYFAST_RETURN_URL}
+    cancel-url: ${PAYFAST_CANCEL_URL}
+    notify-url: ${PAYFAST_NOTIFY_URL}
+
+    source-ip-validation-enabled: true
