@@ -6,8 +6,11 @@ import com.shopco.security.ApiAccessDeniedHandler;
 import com.shopco.security.ApiAuthenticationEntryPoint;
 import com.shopco.security.PublicEndpointRateLimitFilter;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
@@ -25,6 +28,13 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+
+import java.net.URI;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 
 @Configuration
 @EnableMethodSecurity
@@ -56,13 +66,9 @@ public class SecurityConfig {
     ) {
 
         DaoAuthenticationProvider provider =
-                new DaoAuthenticationProvider(
-                        userDetailsService
-                );
+                new DaoAuthenticationProvider(userDetailsService);
 
-        provider.setPasswordEncoder(
-                passwordEncoder
-        );
+        provider.setPasswordEncoder(passwordEncoder);
 
         return new ProviderManager(provider);
     }
@@ -72,11 +78,11 @@ public class SecurityConfig {
      * CSRF TOKEN REPOSITORY
      * =====================================================
      *
-     * CSRF tokens are stored in an HttpOnly cookie.
+     * Preserve the existing HttpOnly CSRF cookie.
      *
      * GET /api/v1/auth/csrf
      *
-     * Clients send the returned token through:
+     * Browser sends the token in:
      *
      * X-XSRF-TOKEN
      */
@@ -87,9 +93,7 @@ public class SecurityConfig {
         CookieCsrfTokenRepository repository =
                 new CookieCsrfTokenRepository();
 
-        repository.setCookiePath(
-                "/api/v1/auth"
-        );
+        repository.setCookiePath("/api/v1/auth");
 
         repository.setCookieCustomizer(
                 cookie -> cookie.sameSite("Lax")
@@ -100,17 +104,190 @@ public class SecurityConfig {
 
     /*
      * =====================================================
+     * CORS CONFIGURATION
+     * =====================================================
+     *
+     * Allowed origins are loaded from:
+     *
+     * shopco.cors.allowed-origins
+     *
+     * Example:
+     *
+     * https://shop.example.com,https://admin.example.com
+     *
+     * An empty value permits no cross-origin
+     * browser access.
+     *
+     * Wildcard origins are not permitted.
+     *
+     * The production profile permits HTTPS
+     * origins only.
+     */
+
+    @Bean
+    UrlBasedCorsConfigurationSource corsConfigurationSource(
+
+            @Value("${shopco.cors.allowed-origins:}")
+            String configuredOrigins,
+
+            Environment environment
+    ) {
+
+        List<String> allowedOrigins =
+                Arrays.stream(configuredOrigins.split(","))
+                        .map(String::trim)
+                        .filter(value -> !value.isBlank())
+                        .distinct()
+                        .toList();
+
+        boolean production =
+                environment.acceptsProfiles(
+                        Profiles.of("prod")
+                );
+
+        for (String origin : allowedOrigins) {
+
+            validateCorsOrigin(origin, production);
+        }
+
+        CorsConfiguration configuration =
+                new CorsConfiguration();
+
+        configuration.setAllowedOrigins(
+                allowedOrigins
+        );
+
+        /*
+         * Required for browser requests carrying
+         * the HttpOnly refresh-token cookie.
+         *
+         * Never combine credentials with
+         * wildcard allowed origins.
+         */
+        configuration.setAllowCredentials(true);
+
+        configuration.setAllowedMethods(
+                List.of(
+                        "GET",
+                        "POST",
+                        "PUT",
+                        "PATCH",
+                        "DELETE",
+                        "OPTIONS"
+                )
+        );
+
+        configuration.setAllowedHeaders(
+                List.of(
+                        "Authorization",
+                        "Content-Type",
+                        "X-XSRF-TOKEN",
+                        "X-Request-ID",
+                        "Accept"
+                )
+        );
+
+        configuration.setExposedHeaders(
+                List.of("X-Request-ID")
+        );
+
+        configuration.setMaxAge(3600L);
+
+        UrlBasedCorsConfigurationSource source =
+                new UrlBasedCorsConfigurationSource();
+
+        /*
+         * Apply browser CORS policy to the API.
+         *
+         * Actuator endpoints do not need to be
+         * accessible from browser frontends.
+         */
+        source.registerCorsConfiguration(
+                "/api/**",
+                configuration
+        );
+
+        return source;
+    }
+
+    /*
+     * =====================================================
+     * VALIDATE CORS ORIGINS
+     * =====================================================
+     *
+     * Reject wildcards, malformed URLs,
+     * credentials, paths, queries and fragments.
+     */
+
+    private void validateCorsOrigin(
+            String origin,
+            boolean production
+    ) {
+
+        final URI uri;
+
+        try {
+
+            uri = URI.create(origin);
+
+        } catch (IllegalArgumentException exception) {
+
+            throw new IllegalStateException(
+                    "Invalid Shopco CORS origin.",
+                    exception
+            );
+        }
+
+        String scheme =
+                uri.getScheme() == null
+                        ? ""
+                        : uri.getScheme()
+                                .toLowerCase(Locale.ROOT);
+
+        boolean http = "http".equals(scheme);
+        boolean https = "https".equals(scheme);
+
+        if (!uri.isAbsolute()
+                || uri.getHost() == null
+                || uri.getRawUserInfo() != null
+                || uri.getRawQuery() != null
+                || uri.getRawFragment() != null
+                || (uri.getRawPath() != null
+                    && !uri.getRawPath().isEmpty())
+                || (!http && !https)) {
+
+            throw new IllegalStateException(
+                    "Shopco CORS origins must be exact HTTP(S) origins without paths or wildcards."
+            );
+        }
+
+        if (production && !https) {
+
+            throw new IllegalStateException(
+                    "Production CORS origins must use HTTPS."
+            );
+        }
+    }
+
+    /*
+     * =====================================================
      * SECURITY FILTER CHAIN
      * =====================================================
      */
 
     @Bean
     SecurityFilterChain securityFilterChain(
+
             HttpSecurity http,
+
             JwtAuthenticationConverter jwtAuthenticationConverter,
+
             ApiAuthenticationEntryPoint authenticationEntryPoint,
+
             ApiAccessDeniedHandler accessDeniedHandler,
+
             CookieCsrfTokenRepository csrfTokenRepository
+
     ) throws Exception {
 
         PublicEndpointRateLimitFilter rateLimitFilter =
@@ -120,7 +297,18 @@ public class SecurityConfig {
 
                 /*
                  * =====================================================
-                 * SECURITY RESPONSE HEADERS
+                 * CORS
+                 * =====================================================
+                 *
+                 * Process permitted browser preflight
+                 * requests before authentication.
+                 */
+
+                .cors(Customizer.withDefaults())
+
+                /*
+                 * =====================================================
+                 * SECURITY HEADERS
                  * =====================================================
                  */
 
@@ -159,9 +347,7 @@ public class SecurityConfig {
                                 hsts
                                         .includeSubDomains(true)
                                         .preload(false)
-                                        .maxAgeInSeconds(
-                                                31_536_000
-                                        )
+                                        .maxAgeInSeconds(31_536_000)
                         )
                 )
 
@@ -170,16 +356,10 @@ public class SecurityConfig {
                  * CSRF PROTECTION
                  * =====================================================
                  *
-                 * Protect authentication operations
-                 * which use refresh-token cookies.
+                 * Protect authentication requests
+                 * that use browser cookies.
                  *
-                 * POST /api/v1/auth/login
-                 * POST /api/v1/auth/refresh
-                 * POST /api/v1/auth/logout
-                 *
-                 * Bearer-token API operations and
-                 * PayFast notifications are not
-                 * subject to this CSRF matcher.
+                 * Do not remove this matcher.
                  */
 
                 .csrf(csrf -> csrf
@@ -191,14 +371,6 @@ public class SecurityConfig {
                         .csrfTokenRequestHandler(
                                 new CsrfTokenRequestAttributeHandler()
                         )
-
-                        /*
-                         * Use the request URI minus
-                         * the context path.
-                         *
-                         * This avoids servlet-path
-                         * inconsistencies in MockMvc.
-                         */
 
                         .requireCsrfProtectionMatcher(request -> {
 
@@ -260,7 +432,7 @@ public class SecurityConfig {
 
                 /*
                  * =====================================================
-                 * SECURITY ERROR HANDLING
+                 * SECURITY EXCEPTION HANDLING
                  * =====================================================
                  */
 
@@ -277,7 +449,7 @@ public class SecurityConfig {
 
                 /*
                  * =====================================================
-                 * PUBLIC ENDPOINT RATE LIMITING
+                 * PUBLIC RATE LIMITING
                  * =====================================================
                  */
 
@@ -288,7 +460,7 @@ public class SecurityConfig {
 
                 /*
                  * =====================================================
-                 * AUTHORIZATION
+                 * AUTHORIZATION RULES
                  * =====================================================
                  */
 
@@ -297,7 +469,6 @@ public class SecurityConfig {
                         /*
                          * CSRF token acquisition.
                          */
-
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/v1/auth/csrf"
@@ -305,9 +476,8 @@ public class SecurityConfig {
                         .permitAll()
 
                         /*
-                         * Authentication endpoints.
+                         * Public authentication.
                          */
-
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/v1/auth/register",
@@ -318,9 +488,8 @@ public class SecurityConfig {
                         .permitAll()
 
                         /*
-                         * Public product catalog.
+                         * Public catalog.
                          */
-
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/v1/products",
@@ -333,7 +502,6 @@ public class SecurityConfig {
                         /*
                          * Newsletter.
                          */
-
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/v1/newsletter/subscriptions",
@@ -342,9 +510,8 @@ public class SecurityConfig {
                         .permitAll()
 
                         /*
-                         * PayFast server callback.
+                         * PayFast notifications.
                          */
-
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/v1/payments/payfast/notify"
@@ -354,7 +521,6 @@ public class SecurityConfig {
                         /*
                          * PayFast browser redirects.
                          */
-
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/v1/payments/payfast/return",
@@ -363,28 +529,30 @@ public class SecurityConfig {
                         .permitAll()
 
                         /*
-                         * Health endpoint.
+                         * Public health monitoring.
+                         *
+                         * Only these specific probe
+                         * endpoints are permitted.
                          */
-
                         .requestMatchers(
                                 HttpMethod.GET,
-                                "/actuator/health"
+                                "/actuator/health",
+                                "/actuator/health/liveness",
+                                "/actuator/health/readiness"
                         )
                         .permitAll()
 
                         /*
-                         * Admin endpoints.
+                         * Admin API.
                          */
-
                         .requestMatchers(
                                 "/api/v1/admin/**"
                         )
                         .hasRole("ADMIN")
 
                         /*
-                         * All other endpoints.
+                         * All remaining API requests.
                          */
-
                         .anyRequest()
                         .authenticated()
                 )
