@@ -21,7 +21,7 @@ jobs:
     steps:
       # STEP 1: Checkout source code
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # STEP 2: Configure Java 25
       - name: Set up Java 25
