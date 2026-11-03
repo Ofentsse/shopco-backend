@@ -38,7 +38,7 @@ jobs:
       # STEP 4: Restore previously downloaded NVD database
       - name: Restore OWASP vulnerability database cache
         id: restore_nvd
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/dependency-check-data
           key: ${{ runner.os }}-owasp-v13-${{ github.run_id }}-${{ github.run_attempt }}
@@ -83,7 +83,7 @@ jobs:
       # STEP 8: Save database immediately after successful update
       - name: Save OWASP vulnerability database cache
         if: steps.update_nvd.outcome == 'success'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/dependency-check-data
           key: ${{ runner.os }}-owasp-v13-${{ github.run_id }}-${{ github.run_attempt }}
