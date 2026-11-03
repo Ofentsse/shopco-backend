@@ -1,0 +1,111 @@
+
+name: Dependency Security Scan
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Prevent simultaneous scans using the same NVD API key.
+concurrency:
+  group: owasp-dependency-check
+  cancel-in-progress: false
+
+jobs:
+  dependency-check:
+    name: OWASP Dependency Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+
+    steps:
+      # STEP 1: Checkout source code
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # STEP 2: Configure Java 25
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      # STEP 3: Make Maven wrapper executable
+      - name: Make Maven wrapper executable
+        run: chmod +x ./mvnw
+
+      # STEP 4: Restore previously downloaded NVD database
+      - name: Restore OWASP vulnerability database cache
+        id: restore_nvd
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/dependency-check-data
+          key: ${{ runner.os }}-owasp-v13-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-owasp-v13-
+
+      # STEP 5: Inspect cache restoration
+      - name: Inspect restored OWASP database cache
+        run: |
+          echo "Matched cache key: ${{ steps.restore_nvd.outputs.cache-matched-key }}"
+
+          if [ -d "$RUNNER_TEMP/dependency-check-data" ]; then
+            du -sh "$RUNNER_TEMP/dependency-check-data"
+          else
+            echo "No OWASP database cache was restored."
+          fi
+
+      # STEP 6: Validate NVD API key
+      - name: Verify NVD API key is available
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: |
+          if [ -z "$NVD_API_KEY" ]; then
+            echo "ERROR: NVD_API_KEY secret is missing."
+            exit 1
+          fi
+
+          echo "NVD API key is configured."
+
+      # STEP 7: Download or update vulnerability database
+      - name: Update OWASP vulnerability database
+        id: update_nvd
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: |
+          ./mvnw -B -ntp \
+            org.owasp:dependency-check-maven:13.0.0:update-only \
+            -DnvdApiKeyEnvironmentVariable=NVD_API_KEY \
+            "-DdataDirectory=${RUNNER_TEMP}/dependency-check-data" \
+            -DnvdApiDelay=6000
+
+      # STEP 8: Save database immediately after successful update
+      - name: Save OWASP vulnerability database cache
+        if: steps.update_nvd.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/dependency-check-data
+          key: ${{ runner.os }}-owasp-v13-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # STEP 9: Scan project dependencies using cached database
+      - name: Run OWASP Dependency Check
+        run: |
+          ./mvnw -B -ntp \
+            org.owasp:dependency-check-maven:13.0.0:check \
+            "-DdataDirectory=${RUNNER_TEMP}/dependency-check-data" \
+            -DautoUpdate=false \
+            -Dformat=ALL \
+            -DfailBuildOnCVSS=11
+
+      # STEP 10: Upload security reports
+      - name: Upload vulnerability reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-security-report
+          path: |
+            target/dependency-check-report.html
+            target/dependency-check-report.json
+          if-no-files-found: warn
+          retention-days: 14

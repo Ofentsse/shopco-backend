@@ -1,0 +1,96 @@
+
+name: Trivy Dependency Security Scan
+
+on:
+  push:
+    branches:
+      - feature/production-readiness-gate
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shopco-trivy-security-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  dependency-security:
+    name: Scan Shopco Dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      # STEP 1: Checkout source code
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # STEP 2: Configure Java 25
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      # STEP 3: Prepare Maven wrapper
+      - name: Make Maven wrapper executable
+        run: chmod +x ./mvnw
+
+      # STEP 4: Build the application JAR
+      # Tests are already covered by the main CI workflow.
+      - name: Build Shopco application
+        run: |
+          ./mvnw -B -ntp -DskipTests package
+
+      # STEP 5: Scan Maven dependencies and built JAR
+      - name: Run Trivy dependency security scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: 'v0.76.0'
+          scan-type: 'fs'
+          scan-ref: '.'
+          scanners: 'vuln'
+          vuln-type: 'library'
+          format: 'json'
+          output: 'trivy-results.json'
+          severity: 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL'
+          exit-code: '0'
+          cache: 'true'
+          skip-dirs: '.git,.cache'
+          timeout: '30m'
+
+      # STEP 6: Summarize vulnerability findings
+      - name: Summarize vulnerability findings
+        if: success()
+        shell: bash
+        run: |
+          test -s trivy-results.json
+
+          echo "## Shopco Trivy Security Scan" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Severity | Findings |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---:|" >> "$GITHUB_STEP_SUMMARY"
+
+          for severity in CRITICAL HIGH MEDIUM LOW UNKNOWN; do
+            count=$(jq --arg severity "$severity" \
+              '[.Results[]?.Vulnerabilities[]? |
+                select(.Severity == $severity)] | length' \
+              trivy-results.json)
+
+            echo "| $severity | $count |" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Review the JSON artifact for individual CVEs." \
+            >> "$GITHUB_STEP_SUMMARY"
+
+      # STEP 7: Upload the security report
+      - name: Upload Trivy vulnerability report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shopco-trivy-security-report
+          path: trivy-results.json
+          if-no-files-found: warn
+          retention-days: 30

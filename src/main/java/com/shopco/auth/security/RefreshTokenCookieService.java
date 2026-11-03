@@ -1,8 +1,10 @@
+
 package com.shopco.auth.security;
 
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseCookie;
 import org.springframework.stereotype.Service;
@@ -14,33 +16,50 @@ import java.util.Optional;
 @Service
 public class RefreshTokenCookieService {
 
+    private static final String COOKIE_PATH =
+            "/api/v1/auth";
+
+    private static final String SAME_SITE_POLICY =
+            "Lax";
+
     private final String cookieName;
     private final boolean secure;
     private final long refreshTokenDays;
 
     public RefreshTokenCookieService(
-
-            @Value(
-                "${security.refresh-token.cookie-name}"
-            )
+            @Value("${security.refresh-token.cookie-name}")
             String cookieName,
 
-            @Value(
-                "${security.refresh-token.cookie-secure}"
-            )
+            @Value("${security.refresh-token.cookie-secure}")
             boolean secure,
 
-            @Value(
-                "${security.refresh-token.days}"
-            )
+            @Value("${security.refresh-token.days}")
             long refreshTokenDays
     ) {
-        this.cookieName = cookieName;
+
+        if (cookieName == null || cookieName.isBlank()) {
+            throw new IllegalStateException(
+                    "Refresh-token cookie name must be configured."
+            );
+        }
+
+        if (refreshTokenDays <= 0) {
+            throw new IllegalStateException(
+                    "Refresh-token lifetime must be positive."
+            );
+        }
+
+        this.cookieName = cookieName.trim();
         this.secure = secure;
-        this.refreshTokenDays =
-                refreshTokenDays;
+        this.refreshTokenDays = refreshTokenDays;
     }
 
+    /*
+     * Write the refresh token as an HttpOnly cookie.
+     *
+     * Production must configure:
+     * security.refresh-token.cookie-secure=true
+     */
     public void write(
             HttpServletResponse response,
             String token
@@ -48,14 +67,11 @@ public class RefreshTokenCookieService {
 
         ResponseCookie cookie =
                 ResponseCookie
-                        .from(
-                                cookieName,
-                                token
-                        )
+                        .from(cookieName, token)
                         .httpOnly(true)
                         .secure(secure)
-                        .sameSite("Lax")
-                        .path("/api/v1/auth")
+                        .sameSite(SAME_SITE_POLICY)
+                        .path(COOKIE_PATH)
                         .maxAge(
                                 Duration.ofDays(
                                         refreshTokenDays
@@ -69,20 +85,23 @@ public class RefreshTokenCookieService {
         );
     }
 
+    /*
+     * Clear the refresh-token cookie.
+     *
+     * Use the same cookie name, path
+     * and security attributes as write().
+     */
     public void clear(
             HttpServletResponse response
     ) {
 
         ResponseCookie cookie =
                 ResponseCookie
-                        .from(
-                                cookieName,
-                                ""
-                        )
+                        .from(cookieName, "")
                         .httpOnly(true)
                         .secure(secure)
-                        .sameSite("Lax")
-                        .path("/api/v1/auth")
+                        .sameSite(SAME_SITE_POLICY)
+                        .path(COOKIE_PATH)
                         .maxAge(Duration.ZERO)
                         .build();
 
@@ -92,12 +111,15 @@ public class RefreshTokenCookieService {
         );
     }
 
+    /*
+     * Read the refresh token from
+     * the incoming request cookies.
+     */
     public Optional<String> read(
             HttpServletRequest request
     ) {
 
-        Cookie[] cookies =
-                request.getCookies();
+        Cookie[] cookies = request.getCookies();
 
         if (cookies == null) {
             return Optional.empty();

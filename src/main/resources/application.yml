@@ -3,7 +3,7 @@ spring:
     name: shopco-backend
 
   profiles:
-    default: local
+    default: none
 
   data:
     web:

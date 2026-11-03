@@ -1,0 +1,31 @@
+security:
+  jwt:
+    secret: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    issuer: "shopco-test"
+    access-token-minutes: 15
+
+  refresh-token:
+    cookie-name: "shopco_refresh_test"
+    cookie-secure: false
+    days: 7
+
+newsletter:
+  unsubscribe:
+    secret: "shopco-test-newsletter-signing-key-0123456789abcdef0123456789abcdef"
+
+payments:
+  payfast:
+    sandbox: true
+    merchant-id: "10000100"
+    merchant-key: "dummy-test-merchant-key"
+    passphrase: ""
+    process-url: "https://sandbox.payfast.co.za/eng/process"
+    validate-url: "https://sandbox.payfast.co.za/eng/query/validate"
+    return-url: "http://localhost:8080/payments/return"
+    cancel-url: "http://localhost:8080/payments/cancel"
+    notify-url: "http://localhost:8080/payments/notify"
+    source-ip-validation-enabled: false
+
+admin:
+  operations:
+    stale-pending-order-hours: 24

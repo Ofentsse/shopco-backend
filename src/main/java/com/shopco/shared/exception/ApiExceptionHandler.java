@@ -419,9 +419,12 @@ public class ApiExceptionHandler {
                                 "PAYMENT_PROVIDER_UNAVAILABLE");
         }
 
-        @ExceptionHandler(InvalidPaymentWebhookException.class)
+        @ExceptionHandler({
+                        InvalidPaymentWebhookException.class,
+                        InvalidPayFastNotificationException.class
+        })
         ProblemDetail handleInvalidPaymentWebhook(
-                        InvalidPaymentWebhookException exception) {
+                        RuntimeException exception) {
 
                 LOGGER.warn(
                                 "Rejected invalid payment webhook. requestId={}",
